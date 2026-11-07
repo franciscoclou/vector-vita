@@ -198,6 +198,7 @@ int main(void)
     LOGI("%d imports left unresolved", vec_game.unresolved);
     log_free_memory("after mapping the game");
     vec_device_init(vec_game.config);   /* timers' t0 + the embedded config */
+    vec_apply_patches(&vec_game);
 
 #ifdef VEC_RUN_ENTRY
     {
