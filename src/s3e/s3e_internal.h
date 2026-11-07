@@ -48,6 +48,10 @@ int  vec_quit_requested(void);
 /* --- file.c --- */
 void *vec_file_load(const char *name, uint32_t *size);   /* whole file, malloc'd */
 void vec_file_sync(void);   /* wait for the deferred writes to reach the disk */
+int  vec_file_disk_path(const char *name, char *out, size_t n);   /* 0 if a file is there */
+
+/* --- video.c --- */
+void vec_video_poll(void);   /* main thread: deliver the stop callback */
 
 /* --- gl.c --- */
 void vec_gl_init(void);
@@ -58,6 +62,10 @@ void vec_input_poll(void);   /* main thread, once per yield */
 
 /* --- sound.c --- */
 void vec_sound_poll(void);   /* main thread: deliver queued audio callbacks */
+
+/* --- billing.c --- */
+int  vec_billing_ext(uint32_t hash, void *table, uint32_t size);   /* 1 if provided */
+void vec_billing_poll(void);   /* main thread: deliver the purchase callback */
 
 /* --- patches.c --- */
 struct vec_s3e_module;
