@@ -165,8 +165,10 @@ flat into `game_out/` (39 files, 86 MB). Unlike SF2 there is no
 
 1. `s3eDebugTraceLine` (stub returns 0).
 2. `s3eExtGetHash` (stub returns 0 = success, leaving the table NULL).
-3. Jump through the NULL table: SIGSEGV at pc 0, **lr 0x4a345cbc**, in the
-   s3eThread loader. Next step: s3eExtGetHash returning
+3. Jump through the NULL table: SIGSEGV at pc 0, **lr 0x4a345cbc**, in
+   0x4a345c3c: `s3eExtGetHash(0xcc0b4a28, table, 0x50)` (s3eThread, an
+   80-byte table **(as SF2)**). A zero return marks the extension loaded
+   and calls a slot; non-zero shows the assert and returns 0. Next step: s3eExtGetHash returning
    S3E_RESULT_ERROR for unknown hashes, and an s3eThread table
    (SF2's thread.c).
 
