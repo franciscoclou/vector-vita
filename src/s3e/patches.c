@@ -6,6 +6,7 @@
  * being corrupted. Same mechanism as Shadow Fight 2's patches.c.
  */
 #include "s3e/s3e_internal.h"
+#include "s3e/game.h"
 #include "loader/s3e_loader.h"
 #include "platform/platform.h"
 
@@ -15,22 +16,24 @@ typedef struct {
     uint32_t orig, patched;
 } vec_patch;
 
-/* home label: the main menu builder 0x4a079de0 makes one "home" label,
- * "home_stars" when FUN_4a18dc80 (OS Bada, or s3eDeviceGetInt(25) ==
- * 1234567890) or FUN_4a18dd28 (OS Windows) holds, "home_records" when
- * FUN_4a18dccc (OS iPhone) holds, and then uses it unconditionally. On
- * Android (OS 19) neither branch runs and it calls through an
- * uninitialised stack slot: a fault in the harness right after the intro.
- * Android has no Game Center, so it gets the stars label: the beq that
- * skips that branch when FUN_4a18dc80 is false becomes a no-op. */
+/* None for now. The main menu's home label crash (0x4a07c348) was the
+ * shim reporting the wrong OS id; see device.c s3eDeviceGetInt. */
 static const vec_patch s_patches[] = {
-    { "home label", 0x4a07c1a4, 0x0a0004f5 /* beq 0x4a07d580 */, 0xe1a00000 /* nop */ },
+    { NULL, 0, 0, 0 },
 };
+
+uintptr_t vec_game_delta;
+
+void vec_game_init(const vec_s3e_module *mod)
+{
+    vec_game_delta = mod->base - mod->hdr.base;
+}
 
 void vec_apply_patches(const vec_s3e_module *mod)
 {
     size_t i;
-    for (i = 0; i < sizeof(s_patches) / sizeof(s_patches[0]); i++) {
+    vec_game_init(mod);
+    for (i = 0; s_patches[i].name; i++) {
         const vec_patch *p = &s_patches[i];
         uint32_t *at = (uint32_t *)(mod->base + (p->link - mod->hdr.base));
         if (*at != p->orig) {

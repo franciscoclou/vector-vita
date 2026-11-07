@@ -114,6 +114,8 @@ static int64_t vec_s3eDeviceYield(int32_t ms)
     do {
         vec_input_poll();
         vec_sound_poll();
+        vec_billing_poll();
+        vec_video_poll();
         run_timers();
         if (ms > 0)
             vec_plat_sleep_us(1000);
@@ -168,7 +170,11 @@ static int32_t vec_s3eDeviceUnRegister(uint32_t id, s3eCallback fn)
 static int32_t vec_s3eDeviceGetInt(uint32_t prop)
 {
     switch (prop) {
-    case 0:  return 19;          /* S3E_DEVICE_OS = S3E_OS_ID_ANDROID */
+    /* S3E_DEVICE_OS: Android is 18 in Vector's runtime (its
+     * libs3e_android.so answers 0x12), not 19 as in SF2's newer one. The
+     * game's Android code paths (shop products, the menu's stars label)
+     * test for 18. */
+    case 0:  return 18;
     case 1:  return 16000;       /* S3E_DEVICE_CLASS = ANDROID_GENERIC */
     case 4:  return 1;           /* S3E_DEVICE_LANGUAGE = ENGLISH */
     case 6:  return 128 * 1024;  /* S3E_DEVICE_FREE_RAM (KB) */
@@ -388,6 +394,10 @@ void vec_device_init(const char *embedded_config)
      * are both in the embedded config (docs/RE_NOTES.md). */
     s_ncfg = 0;
     parse_icf(embedded_config);
+    /* The deluxe (paid) edition: the app object keeps isFree == 1 as its
+     * "free version" byte (+0x48, set at 0x4a00ad9c), which picks the free
+     * store and locks the paid content. Later entries win in cfg_get. */
+    parse_icf("[MySettings]\nisFree = 0\n");
     LOGI("config: %d entries, MemSize=%s", s_ncfg, cfg_get("S3E", "MemSize") ? cfg_get("S3E", "MemSize") : "?");
 }
 
@@ -459,6 +469,8 @@ extern const void *const vec_s3eThread_table[20];
 
 static int32_t vec_s3eExtGetHash(uint32_t hash, void *table, uint32_t size)
 {
+    if (vec_billing_ext(hash, table, size))
+        return S3E_RESULT_SUCCESS;
     if (hash == 0xcc0b4a28 && table && size == 20 * sizeof(void *)) {   /* s3eThread */
         memcpy(table, vec_s3eThread_table, size);
         LOGI("s3eExtGetHash: s3eThread provided");
