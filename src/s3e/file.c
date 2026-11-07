@@ -113,6 +113,7 @@ typedef struct vec_file {
     int append;
     int64_t base;             /* kind 5, append: size on disk before, -1 until asked */
     char *archive;            /* kind 4: a small .dz (its name), which may be held whole */
+    char *name;               /* as the game opened it, for diagnostics */
     uint8_t *whole;           /* kind 4: the whole file, once held */
     uint64_t disk_bytes;      /* kind 4: read from the disk so far */
 } vec_file;
@@ -408,7 +409,17 @@ static void make_parents(const char *path)
 
 /* --- open/close -------------------------------------------------------- */
 
+static vec_file *open_file(const char *name, const char *mode);
+
 static vec_file *vec_s3eFileOpen(const char *name, const char *mode)
+{
+    vec_file *f = open_file(name, mode);
+    if (f)
+        f->name = strdup(name);
+    return f;
+}
+
+static vec_file *open_file(const char *name, const char *mode)
 {
     char path[512];
     vec_file *f;
@@ -458,6 +469,15 @@ static vec_file *vec_s3eFileOpen(const char *name, const char *mode)
     {
         char m[8];
         FILE *fp;
+        struct stat st;
+        /* A directory is not a file. glibc's fopen opens one for reading
+         * (and ftell then says -1), the Vita's does not: refuse it on both,
+         * so the harness sees what the Vita sees. */
+        if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
+            s_err = S3E_FILE_ERR_NOT_FOUND;
+            LOGI("s3eFileOpen(%s, %s): %s is a directory", name, mode, path);
+            return NULL;
+        }
         snprintf(m, sizeof(m), "%s%s", mode, strchr(mode, 'b') ? "" : "b");
         fp = fopen(path, m);
         if (!fp) {
@@ -525,6 +545,7 @@ static int32_t vec_s3eFileClose(vec_file *f)
     } else if (f->kind == 3 && f->mem_owned) {
         free((void *)f->mem);
     }
+    free(f->name);
     free(f);
     return S3E_RESULT_SUCCESS;
 }
@@ -772,6 +793,9 @@ static int32_t vec_s3eFileGetSize(vec_file *f)
     size = vec_s3eFileTell(f);
     vec_s3eFileSeek(f, cur, 0);
     ufs_unlock();
+    if (size < 0)
+        LOGW("s3eFileGetSize(%s): kind %d, tell %d, size %d", f->name ? f->name : "?", f->kind,
+             (int)cur, (int)size);
     return size;
 }
 

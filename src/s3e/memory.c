@@ -81,7 +81,10 @@ static void *small_alloc(uint32_t cls)
 
 static void *large_alloc(uint32_t size)
 {
-    vec_hdr *h = memalign(16, (size_t)size + HDR);
+    vec_hdr *h;
+    if (size > 0x7fffffffu)   /* a negative size; + HDR would wrap to a tiny block */
+        return NULL;
+    h = memalign(16, (size_t)size + HDR);
     if (!h)
         return NULL;
     h->tag = MAGIC;
