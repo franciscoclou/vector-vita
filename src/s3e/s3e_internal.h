@@ -1,0 +1,43 @@
+#ifndef VEC_S3E_INTERNAL_H
+#define VEC_S3E_INTERNAL_H
+
+/* Shared declarations for the s3e shims that replace libs3e_android.so.
+ *
+ * Calling convention: the game is armeabi-v7a **softfp** (floats travel in
+ * core registers), while vitasdk builds hardfp. Integer-only signatures are
+ * identical under both, but every shim the game calls with a float argument
+ * must be SOFTFP, and so must every game callback we call that takes or
+ * returns a float.
+ *
+ * The Shadow Fight 2 port (../com.nekki.shadowfight_*) has working shims for
+ * 337 of Vector's 344 imports. Bring them over one subsystem at a time with
+ * s/sf_/vec_/g; s/SF_/VEC_/g, and declare their hooks here.
+ */
+
+#include <stddef.h>
+#include <stdint.h>
+#include "platform/log.h"
+
+#define SOFTFP __attribute__((pcs("aapcs")))
+
+typedef struct vec_export {
+    const char *name;
+    void *fn;
+} vec_export;
+#define VEC_EXPORT(fn) { #fn, (void *)(fn) }
+
+#define VEC_SCREEN_W 960
+#define VEC_SCREEN_H 544
+
+typedef int32_t s3eResult;   /* S3E_RESULT_SUCCESS = 0, ERROR = 1 */
+#define S3E_RESULT_SUCCESS 0
+#define S3E_RESULT_ERROR   1
+
+/* Game callbacks: int32 (*)(void *systemData, void *userData). */
+typedef int32_t (*s3eCallback)(void *system_data, void *user_data);
+
+/* --- imports.c --- */
+void *vec_import_resolve(const char *name);
+void *vec_import_stub(int index, const char *name);
+
+#endif
