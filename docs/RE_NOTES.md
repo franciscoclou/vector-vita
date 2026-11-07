@@ -215,6 +215,16 @@ for now). 0x4a0092b8 calls `s3eVideoIsPlaying` and `s3eVideoStop` if it
 returns 1. With the stubs (Play "succeeds", nothing ever calls on_stop) the
 game stays on a black screen.
 
+### Main menu
+
+After the intro the menu opens a file with an **empty name** (FUN_4a1e6794
+via the menu builder, 0x4a07cc60), which resolves to `ram/`. glibc opens a
+directory for reading and ftell says -1, so the harness got size -1 and a
+wrapped allocation; the Vita's fopen fails. file.c now refuses directories
+on both. Then `s3eAudioPlay("menu.mp3", 0)` and
+`s3eSocketGetInt(NETWORK_AVAILABLE)`; the menu draws at about frame 540 on
+the harness, its "Stars" panel showing a spinner (offline).
+
 ### Platform checks
 
 Small predicates the menus branch on (OS ids as in SF2's notes: 3 Windows,
