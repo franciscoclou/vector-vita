@@ -57,21 +57,20 @@ void *vec_import_stub(int index, const char *name)
 
 /* --- host table ---------------------------------------------------------- */
 
-/* Each subsystem shim (device.c, memory.c, file.c, ...) exports a
- * NULL-terminated vec_export table; add it to tables[] below. Until then
- * every import gets a logging stub.
+/* Each subsystem shim exports a NULL-terminated vec_export table; add it
+ * to tables[] below.
  *
  * GL: Shadow Fight 2's imports.c hands integer-only gl* names straight to
  * vec_plat_gl_proc() (identical under softfp and hardfp) and routes every
  * gl* with a float argument through a SOFTFP wrapper table first. Do the
  * same here when gl.c arrives. Resolving a float-taking gl* directly to
  * vitaGL passes garbage arguments without any error. */
-static const vec_export vec_exports_none[] = { { NULL, NULL } };
+extern const vec_export vec_exports_device[], vec_exports_memory[];
 
 void *vec_import_resolve(const char *name)
 {
     const vec_export *tables[] = {
-        vec_exports_none,
+        vec_exports_device, vec_exports_memory,
     };
     unsigned t;
     const vec_export *e;

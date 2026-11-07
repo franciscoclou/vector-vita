@@ -197,6 +197,7 @@ int main(void)
         fatal("Could not load %s.\n\nSee %s/debug.log for the reason.", s3e_path, vec_data_dir);
     LOGI("%d imports left unresolved", vec_game.unresolved);
     log_free_memory("after mapping the game");
+    vec_device_init(vec_game.config);   /* timers' t0 + the embedded config */
 
 #ifdef VEC_RUN_ENTRY
     {

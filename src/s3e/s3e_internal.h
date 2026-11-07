@@ -40,4 +40,12 @@ typedef int32_t (*s3eCallback)(void *system_data, void *user_data);
 void *vec_import_resolve(const char *name);
 void *vec_import_stub(int index, const char *name);
 
+/* --- device.c --- */
+void vec_device_init(const char *embedded_config);   /* before the entry point */
+uint64_t vec_time_ms(void);
+int  vec_quit_requested(void);
+
+/* --- thread.c --- */
+int  vec_thread_is_main(void);
+
 #endif
