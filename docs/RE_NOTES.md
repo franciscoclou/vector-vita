@@ -200,8 +200,9 @@ as finished. fonts.dz (12.9 MB) and animations.dz (9.2 MB) cross file.c's
 
 ### Videos
 
-`Video/intro.mp4` is played by **0x4a02f334** and `Video/end_video.mp4` by
-**0x4a0a3ba4**:
+`Video/intro.mp4` is played by **0x4a0a3ba4** (as `./video/intro.mp4`) and
+`Video/end_video.mp4` by **0x4a02f334** (as plain `end_video.mp4`, which is
+not at the asset root; video.c also looks in `Video/`):
 
 ```
 s3eVideoRegister(2, on_stop, ud);
@@ -210,8 +211,10 @@ if (s3eVideoGetError() == 0) return;     /* wait for on_stop */
 /* else: schedule the next scene after 0.5 s */
 ```
 
-So a non-zero `s3eVideoGetError` skips the video cleanly (video.c does this
-for now). 0x4a0092b8 calls `s3eVideoIsPlaying` and `s3eVideoStop` if it
+So a non-zero `s3eVideoGetError` skips the video cleanly. video.c plays
+the file with sceAvPlayer inside s3eVideoPlay (src/platform/vita_video.c)
+and then calls the registered callback; the harness has no decoder and
+skips. 0x4a0092b8 calls `s3eVideoIsPlaying` and `s3eVideoStop` if it
 returns 1. With the stubs (Play "succeeds", nothing ever calls on_stop) the
 game stays on a black screen.
 
@@ -225,15 +228,22 @@ on both. Then `s3eAudioPlay("menu.mp3", 0)` and
 `s3eSocketGetInt(NETWORK_AVAILABLE)`; the menu draws at about frame 540 on
 the harness, its "Stars" panel showing a spinner (offline).
 
+### OS id: Android is 18 here
+
+Vector's libs3e_android.so answers `s3eDeviceGetInt(S3E_DEVICE_OS)` with
+**0x12 = 18** (its property backend 0x4f380, `case 0: return 0x12`), not
+the 19 SF2's newer runtime used. Reporting 19 sent the game down its
+"unknown platform" paths: the menu's home label was never made (below) and
+the shop loaded no products. device.c answers 18.
+
 ### Platform checks
 
-Small predicates the menus branch on (OS ids as in SF2's notes: 3 Windows,
-14 iPhone, 18 Bada, 19 Android):
+Small predicates the menus branch on (3 Windows, 14 iPhone, 18 Android):
 
 | function | true when |
 |---|---|
 | 0x4a18dd04 | `s3eDeviceGetInt(25) == 1234567890` (0x499602d2): a test-device magic |
-| 0x4a18dc80 | that magic, or OS == 18 (Bada) |
+| 0x4a18dc80 | that magic, or OS == 18 (Android) |
 | 0x4a18dccc | OS == 14 (iPhone), unless the magic is set |
 | 0x4a18dd28 | logs "Yeah, its Windows!" (always), then OS == 3 |
 | 0x4a18dbb4 | `s3eDeviceGetString(2)` (device ID) compared with a constant |
@@ -241,13 +251,62 @@ Small predicates the menus branch on (OS ids as in SF2's notes: 3 Windows,
 The end-video player 0x4a0a3ba4 skips the video when 0x4a18dd04 or
 0x4a18dbb4 holds.
 
-**Main menu bug (patched).** The menu builder 0x4a079de0 makes its "home"
-label as `home_stars` (0x4a18dc80 or 0x4a18dd28) or `home_records`
-(0x4a18dccc), then calls `label->vtbl[0x188]` on it unconditionally
-(0x4a07c348). On Android neither branch runs, so it calls through an
-uninitialised stack slot: on the harness, SIGSEGV with pc = garbage, lr
-0x4a07c34c, right after the intro. patches.c turns the `beq 0x4a07d580`
-at **0x4a07c1a4** (0x0a0004f5) into a nop, so Android gets `home_stars`.
+**Main menu label.** The menu builder 0x4a079de0 makes its "home" label as
+`home_stars` (0x4a18dc80 or 0x4a18dd28) or `home_records` (0x4a18dccc),
+then calls `label->vtbl[0x188]` on it unconditionally (0x4a07c348). With
+OS 19 neither branch ran and it called through an uninitialised stack slot
+(SIGSEGV, lr 0x4a07c34c). A patch at 0x4a07c1a4 worked around it until the
+OS id was found to be wrong; with 18 no patch is needed.
+
+## Deluxe (free vs paid)
+
+FUN_4a00ad9c (app object constructor) reads `[MySettings] isFree` and
+stores `isFree == 1` at **app+0x48** (app = `thunk_FUN_4a102ee8()`). It
+picks the free or paid shop list and gates the paid content. device.c adds
+`isFree = 0` after the embedded config, so the game is the deluxe edition.
+
+## Shop and billing
+
+- Store singleton **FUN_4a0d0f38**, constructed by **0x4a0d0dec**. It loads
+  `shop_ids_andr_free.xml` / `shop_ids_andr_paid.xml` (by app+0x48) into
+  store+4 on OS 18 / Windows; iOS gets `shop_ids_iphone*.xml`.
+- store[8] = iOS App Store ready (FUN_4a001734), **store[9] = Google Play
+  ready**: set when s3eAndroidGooglePlayBilling loads (0x4a001158), after
+  Start(public key) and Register(2 restore 0x4a0d18dc, 0 purchase
+  **0x4a0d162c**, 3 consume 0x4a0cf50c).
+- Buy dispatch 0x4a0d3530: store[8] -> 0x4a0d2eb8 (iOS), store[9] ->
+  0x4a0d04e0 (Android), else nothing (the dead coin buttons). The coin
+  dialog handler is 0x4a010c28 (button tag - 1000 = pack).
+- Billing wrappers (hash 0xe13464e5, 10 slots): 0x4a0011c4 Register (slot
+  0), 0x4a001280 Start (2), 0x4a001324 RequestPurchase(id, 1, payload)
+  (5), 0x4a0013d8 (8), 0x4a001474 ConsumeItem(token) (9).
+- Purchase callback 0x4a0d162c(`{error, status, purchase*}`): status 0
+  grants via **0x4a0cf6b0(store, id)** (value 100 in the product list =
+  full unlock through app vtbl+0x18, else store listener +0x18 gets the
+  amount), then consumes when purchase+0x20 (payload) matches. Purchase
+  layout as Marmalade's: product id +0x08, time +0x10 (int64), token +0x1c,
+  payload +0x20.
+- billing.c provides the extension and answers every purchase with
+  success on the next yield.
+
+## Controls
+
+The game has keyboard/gamepad controls (it shipped on GameStick/OUYA).
+The s3eKeyboard event callback 0x4a1e1768 passes keys to cocos2d's keypad
+dispatcher 0x4a1cc58c (0x7f/0x7e become menu/back), which calls each
+delegate's vtbl+0xc with the key. Delegates: dispatcher+0x14 (CCArray)
+-> +0x14 (ccArray num/max/arr) -> handler+0x14.
+
+- Gameplay: `Scene` keyClicked 0x4a148160 (thunk 0x4a1486ec) and
+  `SceneMobile` 0x4a0ae32c (thunk 0x4a0ae78c) turn s3eKey Left 9, Up 10,
+  Right 11, Down 12 into the player events "Left"/"Up"/"Right"/"Down" (as
+  swipes), unless paused.
+- Menus derive `GamepadDelegate` (Credits, SelectModeScene, Shop,
+  ShopBasket, TrackScene, Select_trackScene): TrackScene 0x4a0d4dd0 maps
+  keys to Android key codes (DPAD 0x13-0x16, BUTTON_A 0x60) for its
+  vtbl+0x1c8 (0x4a0d5380: A/B press its buttons).
+- input.c sends arrow keys only while a gameplay keyClicked is among the
+  dispatcher's delegates.
 
 ## libs3e_android.so
 
