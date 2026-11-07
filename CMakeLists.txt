@@ -75,6 +75,7 @@ target_link_libraries(${PROJECT_NAME}
   kubridge_stub_weak
   SceShaccCg_stub
   z
+  lzma
   m
   pthread
   SceSysmem_stub

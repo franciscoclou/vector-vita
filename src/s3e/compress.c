@@ -9,8 +9,13 @@
  *   Final(handle) -> 0
  *
  * AUTO sniffs the first bytes like the original: gzip magic, then a valid
- * zlib header, then an LZMA-alone header, else stored. LZMA is not
- * implemented yet; it is logged so its first use is obvious.
+ * zlib header, then an LZMA-alone header, else stored.
+ *
+ * Vector's Derbh archives (.dz) are LZMA, which SF2's never were: every
+ * chunk is an LZMA-alone stream (5 property bytes, 8-byte length), decoded
+ * with liblzma's alone decoder. Like the .s3e itself, a stream may end
+ * without an end marker, so running out of input after some output is
+ * the end, not an error.
  */
 #include "s3e/s3e_internal.h"
 #include "platform/platform.h"
@@ -18,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <zlib.h>
+#include <lzma.h>
 
 enum { T_AUTO, T_NONE, T_ZLIB, T_GZIP, T_LZMA };
 #define MAX_STREAMS 4
@@ -32,7 +38,8 @@ typedef struct {
     int used, type, in_eof, done;
     s3eCallback read_cb;
     void *ud;
-    z_stream z;
+    z_stream z;        /* also holds the input window for LZMA and stored */
+    lzma_stream lz;
     uint8_t in[IN_SIZE];
 } vec_stream;
 
@@ -95,9 +102,14 @@ static int32_t vec_s3eCompressionDecompInit(uint32_t type, s3eCallback read_cb, 
             return 0;
         }
     } else if (type == T_LZMA) {
-        LOGE("s3eCompressionDecompInit: LZMA stream, not implemented");
-        free(s);
-        return 0;
+        lzma_stream init = LZMA_STREAM_INIT;
+        lzma_ret r;
+        s->lz = init;
+        if ((r = lzma_alone_decoder(&s->lz, UINT64_MAX)) != LZMA_OK) {
+            LOGE("s3eCompressionDecompInit: lzma_alone_decoder failed (%d)", (int)r);
+            free(s);
+            return 0;
+        }
     }
     s_streams[h] = s;
     LOGV("s3eCompressionDecompInit -> %d (type %d)", h + 1, s->type);
@@ -121,6 +133,30 @@ static int32_t vec_s3eCompressionDecompRead(int32_t h, void *buf, int32_t *len)
             s->z.avail_in -= n;
             got += (int32_t)n;
         }
+    } else if (s->type == T_LZMA) {
+        s->lz.next_out = buf;
+        s->lz.avail_out = (size_t)want;
+        while (!s->done && s->lz.avail_out) {
+            lzma_ret r;
+            size_t used;
+            if (!fill(s) && s->in_eof) {
+                s->done = 1;   /* no end marker: the input running out is the end */
+                break;
+            }
+            s->lz.next_in = s->z.next_in;
+            s->lz.avail_in = s->z.avail_in;
+            r = lzma_code(&s->lz, LZMA_RUN);
+            used = s->z.avail_in - s->lz.avail_in;
+            s->z.next_in += used;
+            s->z.avail_in -= (uInt)used;
+            if (r == LZMA_STREAM_END) {
+                s->done = 1;
+            } else if (r != LZMA_OK && r != LZMA_BUF_ERROR) {
+                LOGW("s3eCompression %d: LZMA error %d", h, (int)r);
+                s->done = 1;
+            }
+        }
+        got = want - (int32_t)s->lz.avail_out;
     } else {
         s->z.next_out = buf;
         s->z.avail_out = (uInt)want;
@@ -161,6 +197,8 @@ static int32_t vec_s3eCompressionDecompFinal(int32_t h)
         return S3E_RESULT_ERROR;
     if (s->type == T_ZLIB || s->type == T_GZIP)
         inflateEnd(&s->z);
+    else if (s->type == T_LZMA)
+        lzma_end(&s->lz);
     free(s);
     s_streams[h - 1] = NULL;
     return S3E_RESULT_SUCCESS;
