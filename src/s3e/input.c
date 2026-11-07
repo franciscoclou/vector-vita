@@ -9,6 +9,10 @@
  * drives the single-pointer events, and s3ePointerGetX/GetY (new in
  * Vector) report its last position.
  *
+ * Touch ids are renumbered as Android numbers pointers: each new finger
+ * takes the lowest index not in use, so the first finger down is 0. The
+ * Vita's own report ids keep counting up from finger to finger.
+ *
  * Vector is played with swipes, so for now the Vita's buttons do nothing;
  * mapping them onto swipes is a later step.
  */
@@ -32,6 +36,48 @@ static void fire(s3eCallback fn, void *ud, void *ev)
         fn(ev, ud);
 }
 
+/* platform id -> Android-style index, for the touches down last poll */
+static struct { int plat, idx; } s_ids[VEC_MAX_TOUCH];
+static int s_nids;
+
+static void renumber(vec_input *in)
+{
+    struct { int plat, idx; } next[VEC_MAX_TOUCH];
+    int n = 0, i, j;
+    uint32_t used = 0;
+
+    /* fingers still down keep their index */
+    for (i = 0; i < in->touch_count; i++)
+        for (j = 0; j < s_nids; j++)
+            if (s_ids[j].plat == in->touch[i].id) {
+                next[n].plat = in->touch[i].id;
+                next[n++].idx = s_ids[j].idx;
+                used |= 1u << s_ids[j].idx;
+            }
+    /* new fingers take the lowest free index */
+    for (i = 0; i < in->touch_count; i++) {
+        int known = 0, idx = 0;
+        for (j = 0; j < n; j++)
+            if (next[j].plat == in->touch[i].id)
+                known = 1;
+        if (known)
+            continue;
+        while (used & (1u << idx))
+            idx++;
+        used |= 1u << idx;
+        next[n].plat = in->touch[i].id;
+        next[n++].idx = idx;
+    }
+    for (i = 0; i < in->touch_count; i++)
+        for (j = 0; j < n; j++)
+            if (next[j].plat == in->touch[i].id) {
+                in->touch[i].id = next[j].idx;
+                break;
+            }
+    memcpy(s_ids, next, sizeof(next[0]) * (size_t)n);
+    s_nids = n;
+}
+
 static int find_touch(const vec_input *in, int id)
 {
     int i;
@@ -48,6 +94,7 @@ void vec_input_poll(void)
 
     memset(&in, 0, sizeof(in));
     vec_plat_input(&in);
+    renumber(&in);
 
     /* touch releases */
     for (i = 0; i < s_prev.touch_count; i++) {
