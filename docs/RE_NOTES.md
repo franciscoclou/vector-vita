@@ -80,10 +80,12 @@ the app's own settings:
 
 DispAreaQ is width x height: the Vita's 960x544 = 522,240, so the game
 asks for MemSize = 60 MB (src/main.c reserves a 160 MB newlib heap).
-SF2's device.c parses the embedded text first and then `app.icf` and
-`game.icf` from the data folder. Vector has neither file, so everything it
-needs is in `vec_game.config`, including the `{...}` condition blocks, which
-the parser must evaluate (DispAreaQ, OS=ANDROID).
+Vector has no `app.icf`, so device.c reads everything from
+`vec_game.config` and evaluates the `{...}` blocks: `{OS=X}` is true for
+ANDROID, `{RUNTIME=X}` for ART, `{ID=ANY}`/`{CLASS=ANY}` always, a
+`{ [Sec] key OP N }` test compares a setting (DispAreaQ = 960x544), and
+consecutive conditions must all hold until `{}`. The harness logs
+"config: 31 entries, MemSize=60000000".
 
 ## Imports compared with Shadow Fight 2
 
@@ -159,18 +161,83 @@ flat into `game_out/` (39 files, 86 MB). Unlike SF2 there is no
 - Loose: `Moves_new.xml`, `Fonts/*.ttf|fnt|png`, `Graphics/...`,
   `Video/*.mp4`, `*.mp3`.
 
-## Boot on the qemu harness (bring-up build, no shims)
+## Boot on the qemu harness
 
-`VEC_RUN_ENTRY=1 ./scripts/harness.sh`, every import on a logging stub:
+### With no shims (bring-up build)
 
 1. `s3eDebugTraceLine` (stub returns 0).
 2. `s3eExtGetHash` (stub returns 0 = success, leaving the table NULL).
 3. Jump through the NULL table: SIGSEGV at pc 0, **lr 0x4a345cbc**, in
    0x4a345c3c: `s3eExtGetHash(0xcc0b4a28, table, 0x50)` (s3eThread, an
    80-byte table **(as SF2)**). A zero return marks the extension loaded
-   and calls a slot; non-zero shows the assert and returns 0. Next step: s3eExtGetHash returning
-   S3E_RESULT_ERROR for unknown hashes, and an s3eThread table
-   (SF2's thread.c).
+   and calls a slot; non-zero shows the assert and returns 0.
+
+### With SF2's thread, memory, device, file, compression and GL shims
+
+SF2's s3eThread table works unchanged. The boot order is then:
+
+- `s3eDeviceGetString(36)`, `s3eDeviceGetInt(25)` (both unknown to SF2's
+  shim, answered "" and 0).
+- `s3eExtGetHash` asks for `0xda6cd035` (s3eIOSNotifications, 48 bytes)
+  and `0x31cbd43d` (4 bytes, not yet named), then after GL for
+  `0xcb8b9d07` (112 bytes) and `0xd2580eae` (56 bytes). All answered
+  "unavailable" without trouble.
+- EGL: picks config 3 (RGB565, no depth) and a GLES 2 context, then asks
+  eglGetProcAddress for ~50 OES/EXT/KHR extensions.
+- `s3eFileAddUserFileSys` (Derbh), then the archives load.
+- The loading screen draws correctly (logo, progress bar), fades out,
+  and the intro video starts (below).
+
+### Derbh archives are LZMA
+
+Unlike SF2's zlib archives, every Derbh chunk in Vector's `.dz` files goes
+through `s3eCompressionDecompInit` as an **LZMA-alone** stream (5 property
+bytes, then an 8-byte length), the same format as `Vector.s3e`. compress.c
+decodes it with liblzma's `lzma_alone_decoder` (liblzma is in the vitasdk
+image). A stream that runs out of input without an end marker is treated
+as finished. fonts.dz (12.9 MB) and animations.dz (9.2 MB) cross file.c's
+"hold whole" threshold during boot.
+
+### Videos
+
+`Video/intro.mp4` is played by **0x4a02f334** and `Video/end_video.mp4` by
+**0x4a0a3ba4**:
+
+```
+s3eVideoRegister(2, on_stop, ud);
+s3eVideoPlay(name, 1, 0, 0, 0, 0);
+if (s3eVideoGetError() == 0) return;     /* wait for on_stop */
+/* else: schedule the next scene after 0.5 s */
+```
+
+So a non-zero `s3eVideoGetError` skips the video cleanly (video.c does this
+for now). 0x4a0092b8 calls `s3eVideoIsPlaying` and `s3eVideoStop` if it
+returns 1. With the stubs (Play "succeeds", nothing ever calls on_stop) the
+game stays on a black screen.
+
+### Platform checks
+
+Small predicates the menus branch on (OS ids as in SF2's notes: 3 Windows,
+14 iPhone, 18 Bada, 19 Android):
+
+| function | true when |
+|---|---|
+| 0x4a18dd04 | `s3eDeviceGetInt(25) == 1234567890` (0x499602d2): a test-device magic |
+| 0x4a18dc80 | that magic, or OS == 18 (Bada) |
+| 0x4a18dccc | OS == 14 (iPhone), unless the magic is set |
+| 0x4a18dd28 | logs "Yeah, its Windows!" (always), then OS == 3 |
+| 0x4a18dbb4 | `s3eDeviceGetString(2)` (device ID) compared with a constant |
+
+The end-video player 0x4a0a3ba4 skips the video when 0x4a18dd04 or
+0x4a18dbb4 holds.
+
+**Main menu bug (patched).** The menu builder 0x4a079de0 makes its "home"
+label as `home_stars` (0x4a18dc80 or 0x4a18dd28) or `home_records`
+(0x4a18dccc), then calls `label->vtbl[0x188]` on it unconditionally
+(0x4a07c348). On Android neither branch runs, so it calls through an
+uninitialised stack slot: on the harness, SIGSEGV with pc = garbage, lr
+0x4a07c34c, right after the intro. patches.c turns the `beq 0x4a07d580`
+at **0x4a07c1a4** (0x0a0004f5) into a nop, so Android gets `home_stars`.
 
 ## libs3e_android.so
 
