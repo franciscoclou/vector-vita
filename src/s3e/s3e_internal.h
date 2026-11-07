@@ -53,6 +53,16 @@ void vec_file_sync(void);   /* wait for the deferred writes to reach the disk */
 void vec_gl_init(void);
 void *vec_gl_trace(const char *name, void *fn);   /* fn behind a GL error check */
 
+/* --- input.c --- */
+void vec_input_poll(void);   /* main thread, once per yield */
+
+/* --- sound.c --- */
+void vec_sound_poll(void);   /* main thread: deliver queued audio callbacks */
+
+/* --- patches.c --- */
+struct vec_s3e_module;
+void vec_apply_patches(const struct vec_s3e_module *mod);   /* before the entry point */
+
 /* --- thread.c --- */
 int  vec_thread_is_main(void);
 

@@ -112,7 +112,8 @@ static int64_t vec_s3eDeviceYield(int32_t ms)
         return 0;
     }
     do {
-        /* input.c and sound.c add their polls here as they arrive. */
+        vec_input_poll();
+        vec_sound_poll();
         run_timers();
         if (ms > 0)
             vec_plat_sleep_us(1000);

@@ -63,13 +63,16 @@ void *vec_import_stub(int index, const char *name)
  * vec_exports_gl (SOFTFP wrappers): resolving one directly to the
  * platform's GL would pass garbage arguments without any error. */
 extern const vec_export vec_exports_device[], vec_exports_memory[], vec_exports_file[],
-                        vec_exports_compress[], vec_exports_gl[], vec_exports_video[];
+                        vec_exports_compress[], vec_exports_gl[], vec_exports_video[],
+                        vec_exports_input[], vec_exports_sound[],
+                        vec_exports_net[];
 
 void *vec_import_resolve(const char *name)
 {
     const vec_export *tables[] = {
         vec_exports_device, vec_exports_memory, vec_exports_file, vec_exports_compress,
-        vec_exports_gl, vec_exports_video,
+        vec_exports_gl, vec_exports_video, vec_exports_input,
+        vec_exports_sound, vec_exports_net,
     };
     unsigned t;
     const vec_export *e;

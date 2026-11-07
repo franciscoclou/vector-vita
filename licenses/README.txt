@@ -20,5 +20,11 @@ zlib 1.3.2, zlib licence
     Copyright (C) 1995-2026 Jean-loup Gailly and Mark Adler
     https://zlib.net/
 
+liblzma (XZ Utils) 5.8.3, 0BSD (xz-0BSD.txt)
+    https://tukaani.org/xz/
+
+minimp3, CC0-1.0
+    https://github.com/lieff/minimp3
+
 To use a modified LGPL library: change it in docker/Dockerfile in the source,
 run scripts/build.sh release, and install the VPK it makes.

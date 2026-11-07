@@ -117,4 +117,5 @@ vita_create_vpk(Vector.vpk ${VITA_TITLEID} eboot.bin
   FILE ${CMAKE_SOURCE_DIR}/licenses/LGPL-3.0.txt  licenses/LGPL-3.0.txt
   FILE ${CMAKE_SOURCE_DIR}/licenses/LGPL-2.1.txt  licenses/LGPL-2.1.txt
   FILE ${CMAKE_SOURCE_DIR}/licenses/math-neon.txt licenses/math-neon.txt
+  FILE ${CMAKE_SOURCE_DIR}/licenses/xz-0BSD.txt   licenses/xz-0BSD.txt
 )
