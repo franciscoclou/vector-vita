@@ -45,6 +45,10 @@ void vec_device_init(const char *embedded_config);   /* before the entry point *
 uint64_t vec_time_ms(void);
 int  vec_quit_requested(void);
 
+/* --- file.c --- */
+void *vec_file_load(const char *name, uint32_t *size);   /* whole file, malloc'd */
+void vec_file_sync(void);   /* wait for the deferred writes to reach the disk */
+
 /* --- thread.c --- */
 int  vec_thread_is_main(void);
 

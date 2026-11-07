@@ -131,6 +131,7 @@ static int32_t vec_s3eDeviceRequestQuit(void) { s_quit = 1; return 0; }
 static void vec_s3eDeviceExit(int32_t code)
 {
     LOGI("s3eDeviceExit(%d)", (int)code);
+    vec_file_sync();
     vec_log_flush();
     exit(code);
 }

@@ -65,12 +65,13 @@ void *vec_import_stub(int index, const char *name)
  * gl* with a float argument through a SOFTFP wrapper table first. Do the
  * same here when gl.c arrives. Resolving a float-taking gl* directly to
  * vitaGL passes garbage arguments without any error. */
-extern const vec_export vec_exports_device[], vec_exports_memory[];
+extern const vec_export vec_exports_device[], vec_exports_memory[], vec_exports_file[],
+                        vec_exports_compress[];
 
 void *vec_import_resolve(const char *name)
 {
     const vec_export *tables[] = {
-        vec_exports_device, vec_exports_memory,
+        vec_exports_device, vec_exports_memory, vec_exports_file, vec_exports_compress,
     };
     unsigned t;
     const vec_export *e;
