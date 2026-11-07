@@ -1039,6 +1039,16 @@ static void *load(vec_file *f, uint32_t *size);
 
 /* Read a whole game file (any drive or user filesystem) into a malloc'd
  * buffer, for shims that take a file name, like s3eAudioPlay. */
+/* The disk path a game name resolves to, if a regular file is there. */
+int vec_file_disk_path(const char *name, char *out, size_t n)
+{
+    struct stat st;
+    if (!name || !*name)
+        return -1;
+    resolve(name, out, n, 0);
+    return stat(out, &st) == 0 && S_ISREG(st.st_mode) ? 0 : -1;
+}
+
 void *vec_file_load(const char *name, uint32_t *size)
 {
     return load(vec_s3eFileOpen(name, "rt"), size);   /* as CCSAXParser opens */
