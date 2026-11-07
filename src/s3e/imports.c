@@ -5,6 +5,7 @@
  * prefetch abort at a NULL slot.
  */
 #include "s3e/s3e_internal.h"
+#include "platform/platform.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -58,20 +59,17 @@ void *vec_import_stub(int index, const char *name)
 /* --- host table ---------------------------------------------------------- */
 
 /* Each subsystem shim exports a NULL-terminated vec_export table; add it
- * to tables[] below.
- *
- * GL: Shadow Fight 2's imports.c hands integer-only gl* names straight to
- * vec_plat_gl_proc() (identical under softfp and hardfp) and routes every
- * gl* with a float argument through a SOFTFP wrapper table first. Do the
- * same here when gl.c arrives. Resolving a float-taking gl* directly to
- * vitaGL passes garbage arguments without any error. */
+ * to tables[] below. Every gl* with a float argument is in
+ * vec_exports_gl (SOFTFP wrappers): resolving one directly to the
+ * platform's GL would pass garbage arguments without any error. */
 extern const vec_export vec_exports_device[], vec_exports_memory[], vec_exports_file[],
-                        vec_exports_compress[];
+                        vec_exports_compress[], vec_exports_gl[];
 
 void *vec_import_resolve(const char *name)
 {
     const vec_export *tables[] = {
         vec_exports_device, vec_exports_memory, vec_exports_file, vec_exports_compress,
+        vec_exports_gl,
     };
     unsigned t;
     const vec_export *e;
@@ -80,5 +78,14 @@ void *vec_import_resolve(const char *name)
         for (e = tables[t]; e->name; e++)
             if (strcmp(e->name, name) == 0)
                 return e->fn;
+
+    /* Integer-only GL entry points are ABI-identical under softfp and
+     * hardfp, so the platform's own functions can be called directly
+     * (through the glGetError trace thunks). */
+    if (name[0] == 'g' && name[1] == 'l') {
+        void *fn = vec_plat_gl_proc(name);
+        if (fn)
+            return vec_gl_trace(name, fn);
+    }
     return NULL;
 }

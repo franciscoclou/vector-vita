@@ -49,6 +49,10 @@ int  vec_quit_requested(void);
 void *vec_file_load(const char *name, uint32_t *size);   /* whole file, malloc'd */
 void vec_file_sync(void);   /* wait for the deferred writes to reach the disk */
 
+/* --- gl.c --- */
+void vec_gl_init(void);
+void *vec_gl_trace(const char *name, void *fn);   /* fn behind a GL error check */
+
 /* --- thread.c --- */
 int  vec_thread_is_main(void);
 

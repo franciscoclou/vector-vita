@@ -442,12 +442,7 @@ static int32_t vec_s3eGLGetInt(uint32_t prop)
 static int s_native_window[4] = { VEC_SCREEN_W, VEC_SCREEN_H, 0, 0 };
 static void *vec_s3eGLGetNativeWindow(void)
 {
-    /* Becomes vec_gl_init() (which also logs the renderer) with gl.c. */
-    static int ready;
-    if (!ready) {
-        vec_plat_gl_init(VEC_SCREEN_W, VEC_SCREEN_H);
-        ready = 1;
-    }
+    vec_gl_init();
     return s_native_window;
 }
 static int32_t vec_s3eGLRegister(uint32_t id, s3eCallback fn, void *ud) { return S3E_RESULT_SUCCESS; }
