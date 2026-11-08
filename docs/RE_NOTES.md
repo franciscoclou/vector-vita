@@ -258,6 +258,61 @@ OS 19 neither branch ran and it called through an uninitialised stack slot
 (SIGSEGV, lr 0x4a07c34c). A patch at 0x4a07c1a4 worked around it until the
 OS id was found to be wrong; with 18 no patch is needed.
 
+## Main menu buttons
+
+MainScene init **0x4a079de0** (vtable slot **0x4a3f5204**, data, so
+menu.c wraps it there) builds the menu. Each button is
+`CCMenuItemSprite::create(normal, pressed, this, handler, 0)`
+(0x4a1de714); vtbl+0x6c is setVisible, +0xa8 addChild, +0x40 setPosition,
++0x38 setScale. Handlers:
+
+| button | image | handler | does |
+|---|---|---|---|
+| PLAY | mainMenu_play | 0x4a07817c | mode select |
+| STORE | mainMenu_shop | 0x4a0785f8 | store |
+| STATS | mainMenu_shop | 0x4a076b40 | stats |
+| round icon | mainMenu_daytask | 0x4a076c94 | 0.5 s fade into the scene from 0x4a023bf4, the same one the ending video (0x4a02f334) leads to: replays the ending. Enabled when !0x4a18dbb4 |
+| settings | mainMenu_settings | 0x4a078a98 | settings |
+| GET FREE | mainMenu_get_free | 0x4a076ea0 | GetFree scene (free coins for ads); item kept at this+0x15c |
+| MORE GAMES | mainMenu_games | 0x4a076e80 | MoreGames scene (online) |
+| connect | mainMenu_connect | 0x4a076d1c | Facebook/Game Center connect; item this+0x144, icon +0x148, label +0x154 |
+| Facebook | mainMenu_facebook | 0x4a076e58 | opens http://www.facebook.com/VectorTheGame |
+| Twitter | mainMenu_twitter | 0x4a076e6c | opens http://www.twitter.com/VectorTheGame |
+
+The banner is `BannerController` (0x4a00dbf0 builds it from
+`banner_1024.png` / `banner_2048.png`, 512x128 in GUI_1024_768.dz, or
+`cache://banner.png`); its click (0x4a00e604) opens the Shadow Fight 2
+Google Play page (an appsflyer link on some paths).
+
+Links go through **s3eOSExec** (hash 0xc121bcf7, 8-byte table; wrapper
+0x4a3458ac calls **slot 0** as Execute(url, exit)).
+
+The scene keeps PLAY, STORE, the round icon, Settings, Facebook and
+Twitter (and one more) in a button list at **this+0x130** (std::vector),
+which 0x4a076bbc walks to enable or disable them all (vtbl+0x174). An item
+in that list must stay alive: dropping Facebook/Twitter from their menu
+crashed there on the freed items.
+
+Button images are added to a shared sprite batch, not to the menu item:
+leaving an item out of its menu removes its touch area but not its image
+(tried for More Games). Hiding the item (setVisible, vtbl+0x6c) hides its
+images too. CCNode: children CCArray at **+0xa8** (ccArray at +0x14:
+num, max, arr), parent at **+0xac** (setParent 0x4a1bf80c), addChild impl
+0x4a1c08ac.
+
+Port changes (patches.c, menu.c, assets.c): FOLLOW US' addChild
+(0x4a07be00) is skipped (a label, not kept); after init, Get Free
+(+0x15c), More Games (in Get Free's parent menu) and Facebook/Twitter (in
+the button list) are hidden, found by their handler addresses; the banner gets a "NOW ON PS
+VITA!" overlay and its link, like the social ones, goes to
+github.com/franciscoclou (the banner to shadowfight2-vita).
+
+## Derbh decompression
+
+Derbh's read 0x4a32178c asks s3eCompressionDecompRead for
+min(buffer +0x18, remaining +0x1c) bytes per call; Init at 0x4a321968,
+Final 0x4a321690. On the harness one loading frame made ~11,400 calls.
+
 ## Deluxe (free vs paid)
 
 FUN_4a00ad9c (app object constructor) reads `[MySettings] isFree` and
