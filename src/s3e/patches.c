@@ -23,7 +23,14 @@ typedef struct {
  * of its menu still shows (it only stops taking touches), and the scene
  * keeps some of them (Facebook and Twitter in its button list, used later
  * by 0x4a076bbc). menu.c hides those instead. */
+/* Fonts: at boot the game extracts its fonts from fonts.dz into the
+ * writable drive (Fonts/, which FreeType reads as files: the CJK ones are
+ * 14 + 3.5 + 2 MB) and reads them from there afterwards. The old-version
+ * cleanup 0x4a0e1e90 deletes "./Fonts/" first on every Android launch, so
+ * each boot unpacked them again: ~8 s of LZMA on the Vita. The delete goes;
+ * the other files it removes are of older versions. */
 static const vec_patch s_patches[] = {
+    { "keep extracted fonts", 0x4a0e1edc, 0xebfc7a17 /* bl s3eFileDeleteDirectory */, 0xe1a00000 /* nop */ },
     { "no FOLLOW US", 0x4a07be00, 0xe12fff33 /* blx r3 (addChild) */, 0xe1a00000 /* nop */ },
     { NULL, 0, 0, 0 },
 };
