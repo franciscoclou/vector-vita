@@ -33,6 +33,7 @@
 #include <vitaGL.h>
 
 #include <malloc.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -232,6 +233,8 @@ int vec_plat_video_play(const char *path)
     static int module_loaded;
     SceAvPlayerInitData init;
     SceAvPlayerFrameInfo frame;
+    char clean[512];
+    int r, wait;
     /* Defaults in case vitaGL does not answer a query (it rejects
      * GL_SCISSOR_BOX, so the box is never touched here). */
     GLint prog = 0, tex = 0, active = GL_TEXTURE0, fb = 0;
@@ -282,12 +285,23 @@ int vec_plat_video_play(const char *path)
         LOGE("video: sceAvPlayerInit failed (%#x)", (unsigned)s_player);
         goto restore_fail;
     }
-    if (sceAvPlayerAddSource(s_player, path) < 0) {
-        LOGE("video: cannot open %s", path);
+    /* "ux0:data/vector/./video/intro.mp4" -> "ux0:data/vector/video/intro.mp4" */
+    {
+        char *p;
+        snprintf(clean, sizeof(clean), "%s", path);
+        while ((p = strstr(clean, "/./")))
+            memmove(p, p + 2, strlen(p + 2) + 1);
+    }
+    r = sceAvPlayerAddSource(s_player, clean);
+    if (r < 0) {
+        LOGE("video: cannot open %s (%#x)", clean, (unsigned)r);
         sceAvPlayerClose(s_player);
         goto restore_fail;
     }
-    LOGI("video: playing %s", path);
+    /* The source opens asynchronously: wait for the player to start. */
+    for (wait = 0; wait < 300 && !sceAvPlayerIsActive(s_player); wait++)
+        sceKernelDelayThread(10000);
+    LOGI("video: playing %s (active after %d ms)", clean, wait * 10);
 
     s_audio_run = 1;
     audio = sceKernelCreateThread("vec_video_audio", audio_thread, 0x10000100, 0x10000, 0,
