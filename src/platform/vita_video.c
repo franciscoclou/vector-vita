@@ -5,7 +5,8 @@
  * the video and waits for its stop callback anyway, so blocking inside
  * s3eVideoPlay loses nothing and keeps the game's GL frame untouched.
  *
- * Frames: sceAvPlayer decodes into GPU memory we hand it (gpu_alloc) as
+ * Frames: sceAvPlayer decodes into GPU memory we hand it (gpu_alloc, from
+ * vitaGL's pools) as
  * YVU420 two-plane (NV21). Each frame is shown by pointing a vitaGL
  * texture's GXM descriptor at it (sceGxmTextureInitLinear with
  * YVU420P2_CSC1, which the GPU samples as RGB), as other Vita ports do: no
@@ -57,39 +58,26 @@ static void mem_free(void *arg, void *p)
     free(p);
 }
 
+/* Frames come from vitaGL's own pools, which are already mapped for the
+ * GPU: vitaGL takes all of CDRAM at start-up, so a memblock of our own
+ * failed (0x80024309). */
 static void *gpu_alloc(void *arg, uint32_t align, uint32_t size)
 {
-    SceKernelAllocMemBlockOpt opt;
-    SceUID block;
-    void *base = NULL;
-
+    void *p;
     if (align < 0x40000)
         align = 0x40000;
-    size = (size + align - 1) & ~(align - 1);
-    memset(&opt, 0, sizeof(opt));
-    opt.size = sizeof(opt);
-    opt.attr = 0x00000004;   /* SCE_KERNEL_ALLOC_MEMBLOCK_ATTR_HAS_ALIGNMENT */
-    opt.alignment = align;
-    block = sceKernelAllocMemBlock("vec_video", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, size, &opt);
-    if (block < 0) {
-        LOGE("video: no CDRAM for a %u byte frame (%#x)", (unsigned)size, (unsigned)block);
-        return NULL;
-    }
-    sceKernelGetMemBlockBase(block, &base);
-    sceGxmMapMemory(base, size, SCE_GXM_MEMORY_ATTRIB_READ | SCE_GXM_MEMORY_ATTRIB_WRITE);
-    return base;
+    p = vglMemalign(align, size);
+    if (!p)
+        LOGE("video: no GPU memory for a %u byte frame", (unsigned)size);
+    return p;
 }
 
 static void gpu_free(void *arg, void *p)
 {
-    SceUID block;
     if (!p)
         return;
     glFinish();   /* the GPU may still be reading it */
-    block = sceKernelFindMemBlockByAddr(p, 0);
-    sceGxmUnmapMemory(p);
-    if (block >= 0)
-        sceKernelFreeMemBlock(block);
+    vglFree(p);
 }
 
 /* --- audio ---------------------------------------------------------------- */
@@ -360,7 +348,8 @@ int vec_plat_video_play(const char *path)
     glUseProgram((GLuint)prog);
     glBindTexture(GL_TEXTURE_2D, (GLuint)tex);
     glActiveTexture((GLenum)active);
-    return 0;
+    /* Nothing decoded: let the game take its "no video" path. */
+    return frames || skipped ? 0 : -1;
 
 restore_fail:
     glUseProgram((GLuint)prog);
