@@ -6,7 +6,7 @@
  * s3eVideoPlay loses nothing and keeps the game's GL frame untouched.
  *
  * Frames: sceAvPlayer decodes into GPU memory we hand it (gpu_alloc, from
- * vitaGL's pools) as
+ * a CDRAM pool set aside before vitaGL starts) as
  * YVU420 two-plane (NV21). Each frame is shown by pointing a vitaGL
  * texture's GXM descriptor at it (sceGxmTextureInitLinear with
  * YVU420P2_CSC1, which the GPU samples as RGB), as other Vita ports do: no
@@ -59,18 +59,56 @@ static void mem_free(void *arg, void *p)
     free(p);
 }
 
-/* Frames come from vitaGL's own pools, which are already mapped for the
- * GPU: vitaGL takes all of CDRAM at start-up, so a memblock of our own
- * failed (0x80024309). */
+/* Frames: the hardware decoder writes into physically contiguous video
+ * memory (CDRAM). vitaGL takes all of CDRAM when it starts, so 16 MB are
+ * set aside first (vec_video_reserve, before vglInit) and mapped for the
+ * GPU after (vec_video_map). A 960x540 frame is ~1 MB with its alignment;
+ * the decoder asks for a handful. One video plays at a time, so the pool is
+ * a bump allocator that starts over when everything has been freed.
+ * Earlier tries: a memblock of our own after vglInit (no CDRAM left,
+ * 0x80024309), vitaGL's pools (the decoder produced no frame). */
+#define POOL_SIZE (16 * 1024 * 1024)
+
+static uint8_t *s_pool;
+static uint32_t s_pool_used;
+static int s_pool_live, s_pool_mapped;
+
+void vec_video_reserve(void)
+{
+    SceUID block = sceKernelAllocMemBlock("vec_video_pool", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW,
+                                          POOL_SIZE, NULL);
+    void *base = NULL;
+    if (block < 0 || sceKernelGetMemBlockBase(block, &base) < 0) {
+        LOGW("video: no CDRAM for the video pool (%#x)", (unsigned)block);
+        return;
+    }
+    s_pool = base;
+}
+
+void vec_video_map(void)
+{
+    int r;
+    if (!s_pool || s_pool_mapped)
+        return;
+    r = sceGxmMapMemory(s_pool, POOL_SIZE, SCE_GXM_MEMORY_ATTRIB_READ | SCE_GXM_MEMORY_ATTRIB_WRITE);
+    s_pool_mapped = r >= 0;
+    LOGI("video: %d MB of CDRAM set aside for video (map %#x)", POOL_SIZE >> 20, (unsigned)r);
+}
+
 static void *gpu_alloc(void *arg, uint32_t align, uint32_t size)
 {
-    void *p;
+    uint32_t at;
     if (align < 0x40000)
         align = 0x40000;
-    p = vglMemalign(align, size);
-    if (!p)
-        LOGE("video: no GPU memory for a %u byte frame", (unsigned)size);
-    return p;
+    at = (s_pool_used + align - 1) & ~(align - 1);
+    if (!s_pool || !s_pool_mapped || at + size > POOL_SIZE) {
+        LOGE("video: pool cannot take a %u byte frame (%u of %u used)", (unsigned)size,
+             (unsigned)s_pool_used, (unsigned)POOL_SIZE);
+        return NULL;
+    }
+    s_pool_used = at + size;
+    s_pool_live++;
+    return s_pool + at;
 }
 
 static void gpu_free(void *arg, void *p)
@@ -78,7 +116,16 @@ static void gpu_free(void *arg, void *p)
     if (!p)
         return;
     glFinish();   /* the GPU may still be reading it */
-    vglFree(p);
+    if (--s_pool_live <= 0) {
+        s_pool_live = 0;
+        s_pool_used = 0;
+    }
+}
+
+/* The player's own events, to see why a video stops. */
+static void on_event(void *p, int32_t id, int32_t source, void *data)
+{
+    LOGI("video: player event %d (source %d)", (int)id, (int)source);
 }
 
 /* --- audio ---------------------------------------------------------------- */
@@ -274,6 +321,8 @@ int vec_plat_video_play(const char *path)
     init.memoryReplacement.deallocate = mem_free;
     init.memoryReplacement.allocateTexture = gpu_alloc;
     init.memoryReplacement.deallocateTexture = gpu_free;
+    init.eventReplacement.eventCallback = on_event;
+    init.debugLevel = 0;
     init.basePriority = 0xa0;
     init.numOutputVideoFrameBuffers = 2;
     init.autoStart = 1;

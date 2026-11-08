@@ -16,6 +16,9 @@
 #include <psp2/touch.h>
 #include <vitaGL.h>
 
+void vec_video_reserve(void);   /* vita_video.c */
+void vec_video_map(void);
+
 #include <stdio.h>
 #include <string.h>
 
@@ -135,7 +138,9 @@ void vec_plat_gl_init(int width, int height)
      * sight of each effect) pays for SceShaccCg. */
     vglSetShaderCachePath("ux0:data/vector/shader_cache");
     vglSetupRuntimeShaderCompiler(SHARK_OPT_UNSAFE, SHARK_ENABLE, SHARK_ENABLE, SHARK_ENABLE);
+    vec_video_reserve();   /* CDRAM for video, before vitaGL takes it all */
     vglInitExtended(0x100000, width, height, 0x1000000, SCE_GXM_MULTISAMPLE_NONE);
+    vec_video_map();
     s_gl_inited = 1;
 }
 
