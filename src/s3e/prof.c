@@ -18,10 +18,10 @@
 #define SLOW_FRAME_MS 100
 
 static const char *const s_names[VEC_PROF_N] = {
-    "shader", "link", "texture", "fopen", "fread", "decomp", "swap",
+    "shader", "link", "texture", "fopen", "fread", "decomp", "dinit", "swap",
 };
 
-static uint64_t s_us[VEC_PROF_N], s_calls[VEC_PROF_N], s_bytes;
+static uint64_t s_us[VEC_PROF_N], s_calls[VEC_PROF_N], s_bytes, s_dbytes;
 static uint64_t s_frame_us[VEC_PROF_N];   /* per-frame snapshot base */
 
 void vec_prof_add(int cat, uint64_t us, uint32_t bytes)
@@ -29,7 +29,7 @@ void vec_prof_add(int cat, uint64_t us, uint32_t bytes)
     __atomic_fetch_add(&s_us[cat], us, __ATOMIC_RELAXED);
     __atomic_fetch_add(&s_calls[cat], 1, __ATOMIC_RELAXED);
     if (bytes)
-        __atomic_fetch_add(&s_bytes, bytes, __ATOMIC_RELAXED);
+        __atomic_fetch_add(cat == VEC_PROF_DECOMP ? &s_dbytes : &s_bytes, bytes, __ATOMIC_RELAXED);
 }
 
 static uint64_t get(uint64_t *v)
@@ -40,7 +40,7 @@ static uint64_t get(uint64_t *v)
 void vec_prof_frame(void)
 {
     static uint64_t last_frame, window_start, last_slow_log, frames, slow, worst;
-    static uint64_t base_us[VEC_PROF_N], base_calls[VEC_PROF_N], base_bytes;
+    static uint64_t base_us[VEC_PROF_N], base_calls[VEC_PROF_N], base_bytes, base_dbytes;
     uint64_t now = vec_plat_time_us(), dt;
     int i;
 
@@ -95,6 +95,12 @@ void vec_prof_frame(void)
             snprintf(line + n, sizeof(line) - (size_t)n, " | read %u KB",
                      (unsigned)((get(&s_bytes) - base_bytes) / 1024));
             base_bytes = get(&s_bytes);
+        }
+        n = (int)strlen(line);
+        if (n < (int)sizeof(line) && get(&s_dbytes) != base_dbytes) {
+            snprintf(line + n, sizeof(line) - (size_t)n, " | decoded %u KB",
+                     (unsigned)((get(&s_dbytes) - base_dbytes) / 1024));
+            base_dbytes = get(&s_dbytes);
         }
         if (active || slow)
             LOGI("%s", line);

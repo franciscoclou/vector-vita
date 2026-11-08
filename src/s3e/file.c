@@ -88,10 +88,53 @@ static void ufs_unlock(void)
  * times over at boot.
  * A read-only .dz of at most ARCHIVE_WHOLE_MAX bytes is read whole into
  * memory once ARCHIVE_WHOLE_AFTER bytes of it have come off the disk, and
- * served from there until closed (SF2's finding; not yet measured for
- * Vector). */
+ * kept for the rest of the session (s_held), shared by every later open.
+ * Vector reopens fonts.dz (13 MB) for new screens: dropping the copy on
+ * close, as SF2 did, read it whole again each time, a 16 s freeze on the
+ * Vita when the Tricks shop opened. The three held at boot (fonts,
+ * animations, GUI_1024_768) take ~25 MB. */
 #define ARCHIVE_WHOLE_MAX   (16 * 1024 * 1024)
 #define ARCHIVE_WHOLE_AFTER (1024 * 1024)
+#define MAX_HELD 8
+
+/* Big reads are logged on close: which files a slow screen loads. */
+#define BIG_READ (512 * 1024)
+
+static struct { char *path; uint8_t *data; int64_t size; } s_held[MAX_HELD];
+static int s_nheld;
+static pthread_mutex_t s_held_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static uint8_t *held_find(const char *path, int64_t size)
+{
+    uint8_t *data = NULL;
+    int i;
+    pthread_mutex_lock(&s_held_lock);
+    for (i = 0; i < s_nheld && !data; i++)
+        if (s_held[i].size == size && !strcmp(s_held[i].path, path))
+            data = s_held[i].data;
+    pthread_mutex_unlock(&s_held_lock);
+    return data;
+}
+
+/* Keep data for the session; returns the copy to use (another thread may
+ * have held the same archive first), or NULL when the table is full. */
+static uint8_t *held_add(const char *path, uint8_t *data, int64_t size)
+{
+    uint8_t *kept = NULL;
+    int i;
+    pthread_mutex_lock(&s_held_lock);
+    for (i = 0; i < s_nheld && !kept; i++)
+        if (s_held[i].size == size && !strcmp(s_held[i].path, path))
+            kept = s_held[i].data;
+    if (!kept && s_nheld < MAX_HELD && (s_held[s_nheld].path = strdup(path))) {
+        s_held[s_nheld].data = data;
+        s_held[s_nheld].size = size;
+        s_nheld++;
+        kept = data;
+    }
+    pthread_mutex_unlock(&s_held_lock);
+    return kept;
+}
 
 typedef struct vec_file {
     int kind;                 /* 1 = stdio (writable), 2 = user fs, 3 = memory, 4 = buffered read,
@@ -115,6 +158,8 @@ typedef struct vec_file {
     char *archive;            /* kind 4: a small .dz (its name), which may be held whole */
     char *name;               /* as the game opened it, for diagnostics */
     uint8_t *whole;           /* kind 4: the whole file, once held */
+    uint64_t served;          /* bytes handed to the game, for the close log */
+    int whole_shared;         /* kind 4: whole is s_held's, not ours to free */
     uint64_t disk_bytes;      /* kind 4: read from the disk so far */
 } vec_file;
 
@@ -559,8 +604,20 @@ static vec_file *open_file(const char *name, const char *mode)
             fseek(fp, 0, SEEK_END);
             f->size = ftell(fp);
             fseek(fp, 0, SEEK_SET);
-            if (f->size > 0 && f->size <= ARCHIVE_WHOLE_MAX && is_archive(path))
-                f->archive = strdup(name);
+            if (is_archive(path)) {
+                static char seen[16][64];
+                int i;
+                for (i = 0; i < 16 && seen[i][0] && strcmp(seen[i], name); i++) {}
+                if (i < 16 && !seen[i][0]) {
+                    snprintf(seen[i], sizeof(seen[i]), "%s", name);
+                    LOGI("file: archive %s first opened (%lld KB)", name, (long long)(f->size / 1024));
+                }
+            }
+            if (f->size > 0 && f->size <= ARCHIVE_WHOLE_MAX && is_archive(path)) {
+                f->archive = strdup(path);
+                if ((f->whole = held_find(path, f->size)))
+                    f->whole_shared = 1;
+            }
         }
     }
     LOGV("s3eFileOpen(%s, %s) -> %s", name, mode, path);
@@ -583,6 +640,8 @@ static vec_file *vec_s3eFileOpenFromMemory(void *buf, uint32_t size)
 
 static int32_t vec_s3eFileClose(vec_file *f)
 {
+    if (f && f->served >= BIG_READ)
+        LOGI("file: %s: %u KB read", f->name ? f->name : "?", (unsigned)(f->served / 1024));
     if (!f) {
         s_err = S3E_FILE_ERR_PARAM;
         return S3E_RESULT_ERROR;
@@ -595,7 +654,8 @@ static int32_t vec_s3eFileClose(vec_file *f)
     } else if (f->kind == 1 || f->kind == 4) {
         fclose(f->fp);
         free(f->rb);
-        free(f->whole);
+        if (!f->whole_shared)
+            free(f->whole);
         free(f->archive);
     } else if (f->kind == 2) {
         ufs_lock();
@@ -615,8 +675,9 @@ static int32_t vec_s3eFileClose(vec_file *f)
  * stays on the disk, read as before. */
 static void hold_whole(vec_file *f)
 {
-    uint8_t *buf = malloc((size_t)f->size);
+    uint8_t *buf = malloc((size_t)f->size), *kept;
     int64_t at = 0;
+    uint64_t t0 = vec_plat_time_us();
 
     if (buf && fseek(f->fp, 0, SEEK_SET) == 0) {
         while (at < f->size) {
@@ -628,6 +689,7 @@ static void hold_whole(vec_file *f)
         }
     }
     f->fpos = -1;   /* the stream moved: the next disk read seeks */
+    vec_prof_add(VEC_PROF_FREAD, vec_plat_time_us() - t0, (uint32_t)at);
     if (!buf || at != f->size) {
         LOGW("file: could not hold %s in memory (%lld of %lld bytes)", f->archive, (long long)at,
              (long long)f->size);
@@ -636,9 +698,14 @@ static void hold_whole(vec_file *f)
         f->archive = NULL;
         return;
     }
-    f->whole = buf;
-    LOGI("file: %s held in memory (%lld KB, after %llu KB read in windows)", f->archive,
-         (long long)(f->size / 1024), (unsigned long long)(f->disk_bytes / 1024));
+    kept = held_add(f->archive, buf, f->size);
+    if (kept && kept != buf)
+        free(buf);   /* another open held it first */
+    f->whole = kept ? kept : buf;
+    f->whole_shared = kept != NULL;
+    LOGI("file: %s held in memory for the session (%lld KB, after %llu KB read in windows, %u ms)",
+         f->archive, (long long)(f->size / 1024), (unsigned long long)(f->disk_bytes / 1024),
+         (unsigned)((vec_plat_time_us() - t0) / 1000));
 }
 
 /* Read len bytes at f->pos through the buffer; returns bytes read. */
@@ -695,7 +762,17 @@ static uint32_t buffered_read(vec_file *f, uint8_t *dst, uint32_t len)
     return done;
 }
 
+static uint32_t read_(void *buf, uint32_t size, uint32_t count, vec_file *f);
+
 static uint32_t vec_s3eFileRead(void *buf, uint32_t size, uint32_t count, vec_file *f)
+{
+    uint32_t n = read_(buf, size, count, f);
+    if (f)
+        f->served += (uint64_t)n * size;
+    return n;
+}
+
+static uint32_t read_(void *buf, uint32_t size, uint32_t count, vec_file *f)
 {
     uint32_t n;
     if (!f || !buf || !size)

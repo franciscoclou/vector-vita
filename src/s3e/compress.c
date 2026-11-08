@@ -76,6 +76,7 @@ static int sniff(const uint8_t *p, uint32_t n)
 
 static int32_t vec_s3eCompressionDecompInit(uint32_t type, s3eCallback read_cb, void *ud)
 {
+    vec_prof_add(VEC_PROF_DINIT, 0, 0);
     vec_stream *s;
     int h;
 
@@ -123,7 +124,7 @@ static int32_t vec_s3eCompressionDecompRead(int32_t h, void *buf, int32_t *len)
 {
     uint64_t t0 = vec_plat_time_us();
     int32_t r = decomp_read(h, buf, len);
-    vec_prof_add(VEC_PROF_DECOMP, vec_plat_time_us() - t0, 0);
+    vec_prof_add(VEC_PROF_DECOMP, vec_plat_time_us() - t0, r == 0 && len ? (uint32_t)*len : 0);
     return r;
 }
 
