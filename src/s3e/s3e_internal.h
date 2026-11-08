@@ -49,6 +49,7 @@ int  vec_quit_requested(void);
 void *vec_file_load(const char *name, uint32_t *size);   /* whole file, malloc'd */
 void vec_file_sync(void);   /* wait for the deferred writes to reach the disk */
 int  vec_file_disk_path(const char *name, char *out, size_t n);   /* 0 if a file is there */
+void vec_file_frame_report(int slow);   /* prof.c, once per frame */
 
 /* --- video.c --- */
 void vec_video_poll(void);   /* main thread: deliver the stop callback */

@@ -716,6 +716,63 @@ static void hold_whole(vec_file *f)
          (unsigned)((vec_plat_time_us() - t0) / 1000));
 }
 
+/* --- what a frame reads from the disk -------------------------------------
+ * Per file name, for prof.c's slow-frame lines: which files a slow screen
+ * actually reads, and how long that takes. */
+#define FRAME_READS 32
+static struct { char name[64]; uint32_t reads, bytes, us; } s_fr[FRAME_READS];
+static int s_nfr, s_fr_dropped;
+static pthread_mutex_t s_fr_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void frame_read(const char *name, uint32_t bytes, uint32_t us)
+{
+    const char *base = name ? strrchr(name, '/') : NULL;
+    int i;
+    base = base ? base + 1 : name ? name : "?";
+    pthread_mutex_lock(&s_fr_lock);
+    for (i = 0; i < s_nfr && strcmp(s_fr[i].name, base); i++) {}
+    if (i == s_nfr) {
+        if (s_nfr == FRAME_READS) {
+            s_fr_dropped++;
+            pthread_mutex_unlock(&s_fr_lock);
+            return;
+        }
+        snprintf(s_fr[s_nfr++].name, sizeof(s_fr[0].name), "%s", base);
+        s_fr[i].reads = s_fr[i].bytes = s_fr[i].us = 0;
+    }
+    s_fr[i].reads++;
+    s_fr[i].bytes += bytes;
+    s_fr[i].us += us;
+    pthread_mutex_unlock(&s_fr_lock);
+}
+
+/* Called once per frame; logs the top readers when the frame was slow. */
+void vec_file_frame_report(int slow)
+{
+    pthread_mutex_lock(&s_fr_lock);
+    if (slow && s_nfr) {
+        char line[512];
+        int n = snprintf(line, sizeof(line), "  reads: %d files%s", s_nfr + s_fr_dropped,
+                         s_fr_dropped ? " (some not listed)" : ""), k, i;
+        for (k = 0; k < 6 && n < (int)sizeof(line); k++) {
+            int best = -1;
+            for (i = 0; i < s_nfr; i++)
+                if (s_fr[i].reads && (best < 0 || s_fr[i].us > s_fr[best].us))
+                    best = i;
+            if (best < 0)
+                break;
+            n += snprintf(line + n, sizeof(line) - (size_t)n, " | %s %ux %u KB %u ms", s_fr[best].name,
+                          (unsigned)s_fr[best].reads, (unsigned)(s_fr[best].bytes / 1024),
+                          (unsigned)(s_fr[best].us / 1000));
+            s_fr[best].reads = 0;   /* listed */
+        }
+        LOGI("%s", line);
+    }
+    s_nfr = 0;
+    s_fr_dropped = 0;
+    pthread_mutex_unlock(&s_fr_lock);
+}
+
 /* Read len bytes at f->pos through the buffer; returns bytes read. */
 static uint32_t buffered_read(vec_file *f, uint8_t *dst, uint32_t len)
 {
@@ -750,9 +807,11 @@ static uint32_t buffered_read(vec_file *f, uint8_t *dst, uint32_t len)
             if (f->fpos != f->pos && fseek(f->fp, (long)f->pos, SEEK_SET) != 0)
                 break;
             {
-                uint64_t t0 = vec_plat_time_us();
+                uint64_t t0 = vec_plat_time_us(), us;
                 got = fread(into, 1, want, f->fp);
-                vec_prof_add(VEC_PROF_FREAD, vec_plat_time_us() - t0, (uint32_t)got);
+                us = vec_plat_time_us() - t0;
+                vec_prof_add(VEC_PROF_FREAD, us, (uint32_t)got);
+                frame_read(f->name, (uint32_t)got, (uint32_t)us);
             }
             f->fpos = f->pos + (int64_t)got;
             f->disk_bytes += got;
