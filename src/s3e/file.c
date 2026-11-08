@@ -608,6 +608,8 @@ static vec_file *open_file(const char *name, const char *mode)
             fseek(fp, 0, SEEK_END);
             f->size = ftell(fp);
             fseek(fp, 0, SEEK_SET);
+            if (!is_archive(path) && f->size >= 1024 * 1024)
+                LOGI("file: open %s (%lld KB)", name, (long long)(f->size / 1024));
             if (is_archive(path)) {
                 static char seen[16][64];
                 int i;
