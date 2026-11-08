@@ -5,7 +5,8 @@
 
 Writes a folder called vector next to the APK (or to -o). Copy it to
 ux0:data/ on the Vita, so Vector.s3e.raw ends up in ux0:data/vector/.
-Needs Python 3 and nothing else. The APK can be an unzipped folder too.
+Needs Python 3, and ffmpeg for the videos (below). The APK can be an
+unzipped folder too.
 
 The game code is assets/Vector.s3e in the APK: an LZMA-alone stream (props
 0x5D, 64 KiB dictionary, 8-byte size field) wrapping a Marmalade image whose
@@ -21,6 +22,12 @@ videos, Fonts/ and Graphics/) is copied as it is, at the same relative path:
 Marmalade's rom:// is the APK's assets/ folder. The vg_*.png files are the ad
 SDK's buttons, read only by its Java side, and are left out.
 
+The two videos are re-encoded for the Vita's hardware decoder, which plays
+H.264 only: Video/intro.mp4 is MPEG-4 Part 2 (Simple Profile), and
+end_video.mp4 H.264 High at 1280x720. With ffmpeg on the PATH both become
+H.264 Main, 960x540, AAC; without it they are copied as they are, and the
+port skips the intro (the game goes straight on, as with no video at all).
+
 Unlike Shadow Fight 2, Vector ships no app_android.icf: its app settings are
 embedded in the image after Marmalade's own s3e.icf (docs/RE_NOTES.md).
 """
@@ -29,6 +36,7 @@ import hashlib
 import lzma
 import os
 import shutil
+import subprocess
 import struct
 import sys
 import zipfile
@@ -126,6 +134,34 @@ def write_game_files(src, raw, out):
     print("  %d files" % count)
 
 
+VIDEOS = ("Video/intro.mp4", "Video/end_video.mp4")
+
+
+def convert_videos(out):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        print("ffmpeg not found: the videos stay as they are and the Vita skips the intro.")
+        return
+    print("Converting the videos for the Vita (ffmpeg)...")
+    for rel in VIDEOS:
+        path = os.path.join(out, *rel.split("/"))
+        if not os.path.exists(path):
+            continue
+        tmp = path + ".vita.mp4"
+        cmd = [ffmpeg, "-y", "-loglevel", "error", "-i", path,
+               "-c:v", "libx264", "-profile:v", "main", "-level", "3.1", "-pix_fmt", "yuv420p",
+               "-vf", "scale=960:540", "-preset", "medium", "-crf", "20",
+               "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
+               "-movflags", "+faststart", tmp]
+        if subprocess.run(cmd).returncode != 0 or not os.path.exists(tmp):
+            print("  %s: conversion failed, left as it is" % rel)
+            if os.path.exists(tmp):
+                os.remove(tmp)
+            continue
+        os.replace(tmp, path)
+        print("  %s" % rel)
+
+
 def run(args):
     apk = args.apk
     if not apk:
@@ -139,6 +175,7 @@ def run(args):
     raw = read_s3e(src)
     os.makedirs(out, exist_ok=True)
     write_game_files(src, raw, out)
+    convert_videos(out)
     print("\nDone: %s" % out)
     print("Copy that folder to ux0:data/ on your Vita.")
 
