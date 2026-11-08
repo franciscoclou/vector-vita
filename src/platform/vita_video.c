@@ -287,7 +287,10 @@ int vec_plat_video_play(const char *path)
     init.numOutputVideoFrameBuffers = 2;
     init.autoStart = 1;
     s_player = sceAvPlayerInit(&init);
-    if (s_player <= 0) {
+    /* The handle is a pointer (0x81xxxxxx on the Vita), so it reads as
+     * negative: only 0 and the player's own error codes (0x806Axxxx)
+     * are failures. */
+    if (!s_player || ((uint32_t)s_player & 0xffff0000u) == 0x806a0000u) {
         LOGE("video: sceAvPlayerInit failed (%#x)", (unsigned)s_player);
         goto restore_fail;
     }
