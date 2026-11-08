@@ -42,6 +42,9 @@ void vec_plat_gl_mem_free(uint32_t *vram_kb, uint32_t *ram_kb);
 typedef void (*vec_audio_fill)(int16_t *out, int frames);
 void vec_plat_audio_start(int rate, vec_audio_fill fill);
 
+/* Open a web page in the system browser (the Vita's, over the game). */
+void vec_plat_open_url(const char *url);
+
 /* Video: play a file full screen to its end, or until the player skips it,
  * then return 0; -1 if it cannot be played. Blocks; main thread only. */
 int vec_plat_video_play(const char *path);

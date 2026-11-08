@@ -16,9 +16,15 @@ typedef struct {
     uint32_t orig, patched;
 } vec_patch;
 
-/* None for now. The main menu's home label crash (0x4a07c348) was the
- * shim reporting the wrong OS id; see device.c s3eDeviceGetInt. */
+/* Main menu (builder 0x4a079de0, MainScene init; docs/RE_NOTES.md
+ * "Main menu buttons"): the FOLLOW US label is never added, so cocos2d
+ * frees it with the frame's autorelease pool. The buttons cannot go this
+ * way: their images live in a shared sprite batch, so a button left out
+ * of its menu still shows (it only stops taking touches), and the scene
+ * keeps some of them (Facebook and Twitter in its button list, used later
+ * by 0x4a076bbc). menu.c hides those instead. */
 static const vec_patch s_patches[] = {
+    { "no FOLLOW US", 0x4a07be00, 0xe12fff33 /* blx r3 (addChild) */, 0xe1a00000 /* nop */ },
     { NULL, 0, 0, 0 },
 };
 
@@ -45,4 +51,5 @@ void vec_apply_patches(const vec_s3e_module *mod)
         vec_plat_flush(at, sizeof(uint32_t));
         LOGI("patch %s applied at %#x", p->name, (unsigned)p->link);
     }
+    vec_menu_install();
 }

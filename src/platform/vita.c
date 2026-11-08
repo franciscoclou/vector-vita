@@ -3,6 +3,7 @@
 #include "platform/log.h"
 
 #include <kubridge.h>
+#include <psp2/appmgr.h>
 #include <psp2/audioout.h>
 #include <psp2/common_dialog.h>
 #include <psp2/ctrl.h>
@@ -220,4 +221,15 @@ void vec_plat_input(vec_input *out)
         }
         out->touch_count = (int)i;
     }
+}
+
+/* "webmodal:" opens the system web browser over the app; the game keeps
+ * running underneath and is back when the browser closes. */
+void vec_plat_open_url(const char *url)
+{
+    char uri[512];
+    int r;
+    snprintf(uri, sizeof(uri), "webmodal: %s", url);
+    r = sceAppMgrLaunchAppByUri(0x20000, uri);
+    LOGI("open %s -> %#x", url, (unsigned)r);
 }

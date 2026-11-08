@@ -469,7 +469,7 @@ extern const void *const vec_s3eThread_table[20];
 
 static int32_t vec_s3eExtGetHash(uint32_t hash, void *table, uint32_t size)
 {
-    if (vec_billing_ext(hash, table, size))
+    if (vec_billing_ext(hash, table, size) || vec_osexec_ext(hash, table, size))
         return S3E_RESULT_SUCCESS;
     if (hash == 0xcc0b4a28 && table && size == 20 * sizeof(void *)) {   /* s3eThread */
         memcpy(table, vec_s3eThread_table, size);
