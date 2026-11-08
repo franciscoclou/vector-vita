@@ -116,7 +116,18 @@ static int32_t vec_s3eCompressionDecompInit(uint32_t type, s3eCallback read_cb, 
     return h + 1;
 }
 
+static int32_t decomp_read(int32_t h, void *buf, int32_t *len);
+
+/* Decompression time (prof.c "decomp"). */
 static int32_t vec_s3eCompressionDecompRead(int32_t h, void *buf, int32_t *len)
+{
+    uint64_t t0 = vec_plat_time_us();
+    int32_t r = decomp_read(h, buf, len);
+    vec_prof_add(VEC_PROF_DECOMP, vec_plat_time_us() - t0, 0);
+    return r;
+}
+
+static int32_t decomp_read(int32_t h, void *buf, int32_t *len)
 {
     vec_stream *s = h >= 1 && h <= MAX_STREAMS ? s_streams[h - 1] : NULL;
     int32_t want, got = 0;

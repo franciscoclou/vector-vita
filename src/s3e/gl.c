@@ -69,6 +69,29 @@ WRAP(glMultiTexCoord4f, (GLenum a, F b, F c, F d, F e), (a, b, c, d, e), (GLenum
 typedef unsigned int GLuint;
 typedef int GLsizei;
 
+/* --- timed wrappers, for prof.c ------------------------------------------ */
+
+#define TIMED(n, cat, params, args, types)                             \
+    static void t_##n params                                           \
+    {                                                                  \
+        static void (*fn) types;                                       \
+        static int looked;                                             \
+        uint64_t t0;                                                   \
+        if (!looked) { fn = (void (*) types)gl_proc(#n); looked = 1; } \
+        if (!fn) return;                                               \
+        t0 = vec_plat_time_us();                                       \
+        fn args;                                                       \
+        vec_prof_add(cat, vec_plat_time_us() - t0, 0);                 \
+    }
+TIMED(glCompileShader, VEC_PROF_SHADER, (GLuint s), (s), (GLuint))
+TIMED(glLinkProgram, VEC_PROF_LINK, (GLuint p), (p), (GLuint))
+TIMED(glTexSubImage2D, VEC_PROF_TEXTURE,
+      (GLenum t, GLint l, GLint x, GLint y, GLsizei w, GLsizei h, GLenum f, GLenum ty, const void *d),
+      (t, l, x, y, w, h, f, ty, d), (GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void *))
+TIMED(glCompressedTexImage2D, VEC_PROF_TEXTURE,
+      (GLenum t, GLint l, GLenum fi, GLsizei w, GLsizei h, GLint b, GLsizei sz, const void *d),
+      (t, l, fi, w, h, b, sz, d), (GLenum, GLint, GLenum, GLsizei, GLsizei, GLint, GLsizei, const void *))
+
 /* --- scissor box ----------------------------------------------------------
  * SF2 saved and restored the scissor rectangle with
  * glGetFloatv(GL_SCISSOR_BOX), which vitaGL rejects (GL_INVALID_ENUM) and
@@ -414,7 +437,11 @@ static void t_glTexImage2D(GLenum t, GLint l, GLint fi, GLsizei w, GLsizei h, GL
     }
     if (!fn)
         return;
-    fn(t, l, fi, w, h, b, f, ty, d);
+    {
+        uint64_t t0 = vec_plat_time_us();
+        fn(t, l, fi, w, h, b, f, ty, d);
+        vec_prof_add(VEC_PROF_TEXTURE, vec_plat_time_us() - t0, 0);
+    }
     check_upload("glTexImage2D", w, h, f, ty);
 }
 
@@ -662,7 +689,10 @@ static const char *vec_eglQueryString(EGLDisplay d, EGLint name)
 static unsigned vec_eglSwapBuffers(EGLDisplay d, EGLSurface s)
 {
     static unsigned frames;
+    uint64_t t0 = vec_plat_time_us();
     vec_plat_swap();
+    vec_prof_add(VEC_PROF_SWAP, vec_plat_time_us() - t0, 0);
+    vec_prof_frame();
     if (frames++ == 0)
         LOGI("first eglSwapBuffers");
     return 1;
@@ -696,6 +726,10 @@ const vec_export vec_exports_gl[] = {
     { "glLightModelf", (void *)w_glLightModelf },
     { "glMultiTexCoord4f", (void *)w_glMultiTexCoord4f },
 
+    { "glCompileShader", (void *)t_glCompileShader },
+    { "glLinkProgram", (void *)t_glLinkProgram },
+    { "glTexSubImage2D", (void *)t_glTexSubImage2D },
+    { "glCompressedTexImage2D", (void *)t_glCompressedTexImage2D },
     { "glTexImage2D", (void *)t_glTexImage2D },
     { "glDeleteTextures", (void *)t_glDeleteTextures },
     { "glBindTexture", (void *)t_glBindTexture },
