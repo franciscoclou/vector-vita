@@ -18,9 +18,27 @@
 
 void vec_video_reserve(void);   /* vita_video.c */
 void vec_video_map(void);
+void vec_plat_log_free_memory(const char *when);
 
 #include <stdio.h>
 #include <string.h>
+
+/* Phycont memory vitaGL leaves for sceAvPlayer's decoders (of the ~26 MB
+ * free at boot). */
+#define VEC_VIDEO_PHYCONT (16 * 1024 * 1024)
+/* vitaGL's own (utils/mem_utils.h, not installed): vglInitExtended passes
+ * it as the threshold, so vitaGL takes no common-dialog memory. */
+#define SCE_KERNEL_MAX_MAIN_CDIALOG_MEM_SIZE 0x8C6000
+
+void vec_plat_log_free_memory(const char *when)
+{
+    SceKernelFreeMemorySizeInfo info;
+    memset(&info, 0, sizeof(info));
+    info.size = sizeof(info);
+    sceKernelGetFreeMemorySize(&info);
+    LOGI("free memory %s: user %d KB, cdram %d KB, phycont %d KB", when,
+         info.size_user / 1024, info.size_cdram / 1024, info.size_phycont / 1024);
+}
 
 #ifndef SCE_KERNEL_MEMBLOCK_TYPE_USER_RX
 #define SCE_KERNEL_MEMBLOCK_TYPE_USER_RX 0x0C20D050
@@ -139,8 +157,17 @@ void vec_plat_gl_init(int width, int height)
     vglSetShaderCachePath("ux0:data/vector/shader_cache");
     vglSetupRuntimeShaderCompiler(SHARK_OPT_UNSAFE, SHARK_ENABLE, SHARK_ENABLE, SHARK_ENABLE);
     vec_video_reserve();   /* CDRAM for video, before vitaGL takes it all */
-    vglInitExtended(0x100000, width, height, 0x1000000, SCE_GXM_MULTISAMPLE_NONE);
+    /* vglInitExtended would take every free byte of phycont memory for
+     * vitaGL's pool (its phycont threshold is 0). sceAvPlayer's hardware
+     * AVC and AAC decoders allocate their working memory as phycont
+     * memblocks of their own, outside the memory callbacks, so with none
+     * left the player stopped at once (event 1, no frame). Same RAM
+     * threshold as before, cdram all (the video pool is already out), and
+     * VEC_VIDEO_PHYCONT of phycont left free. */
+    vglInitWithCustomThreshold(0x100000, width, height, 0x1000000, 0, VEC_VIDEO_PHYCONT,
+                               SCE_KERNEL_MAX_MAIN_CDIALOG_MEM_SIZE, SCE_GXM_MULTISAMPLE_NONE);
     vec_video_map();
+    vec_plat_log_free_memory("after vitaGL started");
     s_gl_inited = 1;
 }
 

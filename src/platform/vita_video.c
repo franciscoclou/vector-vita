@@ -44,6 +44,8 @@
 #define ATTR_UV  7
 #define AUDIO_GRAIN 1024
 
+void vec_plat_log_free_memory(const char *when);   /* vita.c */
+
 static SceAvPlayerHandle s_player;
 static volatile int s_audio_run;
 
@@ -51,7 +53,10 @@ static volatile int s_audio_run;
 
 static void *mem_alloc(void *arg, uint32_t align, uint32_t size)
 {
-    return memalign(align, size);
+    void *p = memalign(align, size);
+    if (!p)
+        LOGE("video: no memory for a %u byte player allocation", (unsigned)size);
+    return p;
 }
 
 static void mem_free(void *arg, void *p)
@@ -66,7 +71,9 @@ static void mem_free(void *arg, void *p)
  * the decoder asks for a handful. One video plays at a time, so the pool is
  * a bump allocator that starts over when everything has been freed.
  * Earlier tries: a memblock of our own after vglInit (no CDRAM left,
- * 0x80024309), vitaGL's pools (the decoder produced no frame). */
+ * 0x80024309), vitaGL's pools (the decoder produced no frame). Those all
+ * failed for another reason too: vitaGL had taken every byte of phycont
+ * memory, which the decoders need (vec_plat_gl_init leaves them some). */
 #define POOL_SIZE (16 * 1024 * 1024)
 
 static uint8_t *s_pool;
@@ -108,6 +115,8 @@ static void *gpu_alloc(void *arg, uint32_t align, uint32_t size)
     }
     s_pool_used = at + size;
     s_pool_live++;
+    LOGI("video: decoder took %u KB of the pool (align %#x, %u KB used)", (unsigned)(size >> 10),
+         (unsigned)align, (unsigned)(s_pool_used >> 10));
     return s_pool + at;
 }
 
@@ -316,6 +325,7 @@ int vec_plat_video_play(const char *path)
     if (setup_gl() < 0)
         goto restore_fail;
 
+    vec_plat_log_free_memory("before the video player starts");
     memset(&init, 0, sizeof(init));
     init.memoryReplacement.allocate = mem_alloc;
     init.memoryReplacement.deallocate = mem_free;
@@ -324,7 +334,7 @@ int vec_plat_video_play(const char *path)
     init.eventReplacement.eventCallback = on_event;
     init.debugLevel = 0;
     init.basePriority = 0xa0;
-    init.numOutputVideoFrameBuffers = 2;
+    init.numOutputVideoFrameBuffers = NTEX;   /* one per texture, as in Rinnegatamante's ports */
     init.autoStart = 1;
     s_player = sceAvPlayerInit(&init);
     /* The handle is a pointer (0x81xxxxxx on the Vita), so it reads as
