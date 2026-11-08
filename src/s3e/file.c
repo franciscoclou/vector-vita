@@ -87,8 +87,10 @@ static void ufs_unlock(void)
  * uses only the chunk: in SF2 that read a 14 MB archive two and a half
  * times over at boot.
  * A read-only .dz of at most ARCHIVE_WHOLE_MAX bytes is read whole into
- * memory once ARCHIVE_WHOLE_AFTER bytes of it have come off the disk, and
- * kept for the rest of the session (s_held), shared by every later open.
+ * memory at its first open and kept for the rest of the session (s_held),
+ * shared by every later open. Holding only after 1 MB had come off the
+ * disk through one open (SF2's rule) never held the small archives the
+ * shop reopens per item: it read 18 MB of 64 KB windows from them.
  * Vector reopens fonts.dz (13 MB) for new screens: dropping the copy on
  * close, as SF2 did, read it whole again each time, a 16 s freeze on the
  * Vita when the Tricks shop opened. The three held at boot (fonts,
@@ -489,6 +491,8 @@ static void dump_if_asked(vec_file *f, const char *name)
 }
 #endif
 
+static void hold_whole(vec_file *f);
+
 static vec_file *vec_s3eFileOpen(const char *name, const char *mode)
 {
     vec_file *f = NULL;
@@ -617,6 +621,8 @@ static vec_file *open_file(const char *name, const char *mode)
                 f->archive = strdup(path);
                 if ((f->whole = held_find(path, f->size)))
                     f->whole_shared = 1;
+                else
+                    hold_whole(f);   /* every archive, at its first open */
             }
         }
     }
