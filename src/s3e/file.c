@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -94,10 +95,16 @@ static void ufs_unlock(void)
  * Vector reopens fonts.dz (13 MB) for new screens: dropping the copy on
  * close, as SF2 did, read it whole again each time, a 16 s freeze on the
  * Vita when the Tricks shop opened. The three held at boot (fonts,
- * animations, GUI_1024_768) take ~25 MB. */
+ * animations, GUI_1024_768) take ~25 MB.
+ * Fonts up to FONT_WHOLE_MAX are held the same way: FreeType reads them
+ * through stdio, opening the file for every face and seeking to each glyph,
+ * and each seek outside the 16 KB window went back to the disk (984 reads
+ * of Play-Bold.ttf per Tricks shop visit). The CJK fonts (14, 3.5 and 2 MB,
+ * used only in those languages) stay on the disk. */
 #define ARCHIVE_WHOLE_MAX   (16 * 1024 * 1024)
 #define ARCHIVE_WHOLE_AFTER (1024 * 1024)
-#define MAX_HELD 8
+#define FONT_WHOLE_MAX      (4 * 1024 * 1024)
+#define MAX_HELD 24
 
 /* Big reads are logged on close: which files a slow screen loads. */
 #define BIG_READ (512 * 1024)
@@ -157,7 +164,7 @@ typedef struct vec_file {
     uint32_t wb_len, wb_cap, wb_pos;
     int append;
     int64_t base;             /* kind 5, append: size on disk before, -1 until asked */
-    char *archive;            /* kind 4: a small .dz (its name), which may be held whole */
+    char *archive;            /* kind 4: a small .dz or a font (its path), which may be held whole */
     char *name;               /* as the game opened it, for diagnostics */
     uint8_t *whole;           /* kind 4: the whole file, once held */
     uint64_t served;          /* bytes handed to the game, for the close log */
@@ -440,6 +447,12 @@ static int is_archive(const char *path)
            (path[n - 1] | 0x20) == 'z';
 }
 
+static int is_font(const char *path)
+{
+    const char *dot = strrchr(path, '.');
+    return dot && (!strcasecmp(dot, ".ttf") || !strcasecmp(dot, ".otf"));
+}
+
 /* mkdir -p for the parent of a ram:// file about to be written. */
 static void make_parents(const char *path)
 {
@@ -619,7 +632,8 @@ static vec_file *open_file(const char *name, const char *mode)
                     LOGI("file: archive %s first opened (%lld KB)", name, (long long)(f->size / 1024));
                 }
             }
-            if (f->size > 0 && f->size <= ARCHIVE_WHOLE_MAX && is_archive(path)) {
+            if (f->size > 0 && ((f->size <= ARCHIVE_WHOLE_MAX && is_archive(path)) ||
+                                (f->size <= FONT_WHOLE_MAX && is_font(path)))) {
                 f->archive = strdup(path);
                 if ((f->whole = held_find(path, f->size)))
                     f->whole_shared = 1;

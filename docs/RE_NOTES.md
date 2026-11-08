@@ -322,10 +322,45 @@ Measured with prof.c on the Vita:
   sound, level_xml) per item; held only after 1 MB through one open, they
   were read as ~1,000 64 KB windows (18 MB). Every archive is now held whole
   at its first open and shared for the session (~34 MB for the 1024 set).
-- **Shop.** "Start Shop Load", then a 16 s frame: ~3 s of it was reads; the
-  rest is game CPU, probably image decoding (not measured yet).
+- **Shop.** "Start Shop Load", then a 16 s frame: 2.6 s of fread, all of
+  it `Play-Bold.ttf` (984 reads of 16 KB, ~92 x the 170 KB file); the
+  rest is game CPU. The cause is the label renderer's font cache (next
+  section).
 - The game uses the 1024 asset set: 0x4a009e3c picks 2048 only when
   width x height > 921600.0 (1280x720); 960x544 is 522,240.
+
+## Label rendering (cocos2d-x Marmalade CCImage / BitmapDC)
+
+`CCLabelTTF` text is rasterised by FreeType (statically linked) in
+cocos2d-x's Marmalade `BitmapDC`. Addresses for 1.2.0:
+
+| address | function |
+|---|---|
+| 0x4a1e9fac | `BitmapDC::getBitmap(text, w, h, align, fontName, fontSize)` |
+| 0x4a1e76b4 | `BitmapDC::openFont(fontPath, fontSize)` |
+| 0x4a1e7440 | basename(path) into a std::string |
+| 0x4a1f8be4 | `FT_New_Face` (only caller: openFont) |
+| 0x4a1f8c1c | `FT_New_Memory_Face`-style open (args struct, FT_Open_Face) |
+| 0x4a1f83bc | `FT_Open_Face` |
+| 0x4a1f978c | `FT_Stream_Open` (fopen "rb", fseek/ftell) |
+| 0x4a1f3028 | `FT_Select_Charmap` (called with 'unic') |
+| 0x4a1f2f54 | `FT_Set_Pixel_Sizes` |
+
+BitmapDC fields: +0x0c FT_Library, +0x10 FT_Face, +0x14..+0x1c
+m_fontName (std::string begin/end/cap, the basename), +0x20 m_fontSize.
+
+getBitmap: if face, name and size all match it renders at once; otherwise
+openFont, then always FT_Select_Charmap + FT_Set_Pixel_Sizes(size). If
+openFont fails it retries `fonts/<name>`, then `fonts/Arial.ttf`.
+openFont calls FT_New_Face (and FT_Done_Face on the old face) when the
+basename **or the size** differs, so screens that mix label sizes reload
+the font file for every label. patches.c makes openFont keep the face when
+the name matches and only store the new size at +0x20 (0x4a1e7814..1c),
+so getBitmap's FT_Set_Pixel_Sizes resizes the kept face. file.c also
+holds fonts up to 4 MB in memory, since FreeType seeks to each glyph.
+
+The fonts are referenced as `./Fonts/Play-Bold.ttf` (string 0x4a37091c,
+~15 sites) and `fonts/Arial.ttf` (0x4a376fa0, the fallback).
 
 ## Videos
 
@@ -333,6 +368,20 @@ Measured with prof.c on the Vita:
 which the Vita's decoder does not play (sceAvPlayer stops at once, no
 frame). `Video/end_video.mp4` is H.264 High 1280x720. make_game_data.py
 re-encodes both to H.264 Main 960x540 with ffmpeg when it is installed.
+
+Even re-encoded (H.264 Main L3.1 960x540 25 fps, AAC LC 48 kHz,
+faststart, same size on the Vita) the player still stopped at once
+(event 1 = STOP, never READY, 0 frames), with the frame memory from a
+CDRAM memblock, vitaGL's vglMemalign or a CDRAM pool reserved before
+vglInit, with or without the path's case fixed. The likely common cause:
+`vglInitExtended` calls `vglInitWithCustomThreshold` with a **phycont
+threshold of 0**, and without `PHYCONT_ON_DEMAND` (not set in our build)
+`vgl_mem_init` allocates every free byte of phycont (~26 MB at boot) as
+its own pool. The hardware AVC/AAC decoders sceAvPlayer starts allocate
+their working memory as phycont memblocks, outside the memory callbacks.
+vita.c now leaves 16 MB of phycont free (vitaGL at the pinned commit:
+source/vgl.c `vglInitWithCustomThreshold`, source/utils/mem_utils.c
+`vgl_mem_init`). Not yet confirmed on the Vita.
 
 ## Derbh decompression
 
