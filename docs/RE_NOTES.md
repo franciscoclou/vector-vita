@@ -307,6 +307,33 @@ the button list) are hidden, found by their handler addresses; the banner gets a
 VITA!" overlay and its link, like the social ones, goes to
 github.com/franciscoclou (the banner to shadowfight2-vita).
 
+## Boot and load times (Vita, 444 MHz)
+
+Measured with prof.c on the Vita:
+
+- **Fonts.** The game extracts its fonts from fonts.dz into the writable
+  drive's `Fonts/` (FreeType reads them as files): MSJhengHeiBold.ttf 14 MB,
+  KOZGOPRO-BOLD.otf 3.5 MB, UnDotum.ttf 2 MB, MYRIADARABIC, 1.ttf, Timers.
+  The old-version cleanup **0x4a0e1e90** runs `s3eFileDeleteDirectory
+  ("./Fonts/")` (at **0x4a0e1edc**) on every Android launch first, so each
+  boot unpacked them again: a 13 s frame, 8 s of it LZMA. patches.c drops
+  that call. (Its s3eFileDelete calls remove files of older versions.)
+- **Archives.** The shop reopens the small archives (track_content_*,
+  sound, level_xml) per item; held only after 1 MB through one open, they
+  were read as ~1,000 64 KB windows (18 MB). Every archive is now held whole
+  at its first open and shared for the session (~34 MB for the 1024 set).
+- **Shop.** "Start Shop Load", then a 16 s frame: ~3 s of it was reads; the
+  rest is game CPU, probably image decoding (not measured yet).
+- The game uses the 1024 asset set: 0x4a009e3c picks 2048 only when
+  width x height > 921600.0 (1280x720); 960x544 is 522,240.
+
+## Videos
+
+`Video/intro.mp4` is **MPEG-4 Part 2** Simple Profile 1280x720 (AAC 48k),
+which the Vita's decoder does not play (sceAvPlayer stops at once, no
+frame). `Video/end_video.mp4` is H.264 High 1280x720. make_game_data.py
+re-encodes both to H.264 Main 960x540 with ffmpeg when it is installed.
+
 ## Derbh decompression
 
 Derbh's read 0x4a32178c asks s3eCompressionDecompRead for
