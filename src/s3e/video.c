@@ -13,9 +13,9 @@
  * So after a played video the registered callback is called (from the
  * main thread's next yield), and a failure is a clean skip.
  *
- * end_video.mp4 is not at the asset root, where the name points, so a name
- * that is not found is also looked for in Video/. The Vita's filesystem
- * ignores case, which covers "video/" for "Video/".
+ * Both are looked for in Video/ first: end_video.mp4 is not at the asset
+ * root, where its name points, and the intro's "video/" is spelled with a
+ * capital V on the disk, which matters to sceAvPlayer.
  */
 #include "s3e/s3e_internal.h"
 #include "platform/platform.h"
@@ -36,15 +36,17 @@ static struct { s3eCallback fn; void *ud; } s_cb[NCB];
 static int32_t s_error;
 static int s_stopped;   /* a video finished: call the callbacks */
 
+/* Video/<name> first, spelled as on the disk: the Vita's file functions
+ * ignore case, but sceAvPlayer does not, and stopped at once (event 1, no
+ * frame) on the game's "./video/intro.mp4". */
 static int find_video(const char *name, char *path, size_t n)
 {
     char alt[300];
-    const char *base;
-    if (vec_file_disk_path(name, path, n) == 0)
-        return 0;
-    base = strrchr(name, '/');
+    const char *base = strrchr(name, '/');
     snprintf(alt, sizeof(alt), "Video/%s", base ? base + 1 : name);
-    return vec_file_disk_path(alt, path, n);
+    if (vec_file_disk_path(alt, path, n) == 0)
+        return 0;
+    return vec_file_disk_path(name, path, n);
 }
 
 static int32_t vec_s3eVideoPlay(const char *name, uint32_t repeat, int32_t x, int32_t y,
