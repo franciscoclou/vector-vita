@@ -411,11 +411,70 @@ static void make_parents(const char *path)
 
 static vec_file *open_file(const char *name, const char *mode);
 
+static void *load(vec_file *f, uint32_t *size);
+static vec_file *vec_s3eFileOpenFromMemory(void *buf, uint32_t size);
+
+#ifdef VEC_HARNESS
+static int32_t vec_s3eFileGetSize(vec_file *f);
+static uint32_t vec_s3eFileRead(void *buf, uint32_t size, uint32_t count, vec_file *f);
+static int32_t vec_s3eFileSeek(vec_file *f, int32_t off, int32_t origin);
+
+/* VEC_DUMP=<basename>: copy that file to $VEC_OUT the first time the game
+ * reads it (archive members included), to look at the game's own data. */
+static void dump_if_asked(vec_file *f, const char *name)
+{
+    const char *want = getenv("VEC_DUMP"), *base = strrchr(name, '/');
+    char path[512];
+    FILE *out;
+    uint8_t *buf;
+    int32_t n;
+    base = base ? base + 1 : name;
+    if (!want || strcmp(want, base))
+        return;
+    n = vec_s3eFileGetSize(f);
+    snprintf(path, sizeof(path), "%s/%s", getenv("VEC_OUT") ? getenv("VEC_OUT") : ".", base);
+    if (n <= 0 || !(buf = malloc((size_t)n)) || !(out = fopen(path, "wb")))
+        return;
+    vec_s3eFileRead(buf, 1, (uint32_t)n, f);
+    fwrite(buf, 1, (size_t)n, out);
+    fclose(out);
+    free(buf);
+    vec_s3eFileSeek(f, 0, 0);
+    LOGI("dumped %s (%d bytes) to %s", name, (int)n, path);
+}
+#endif
+
 static vec_file *vec_s3eFileOpen(const char *name, const char *mode)
 {
-    vec_file *f = open_file(name, mode);
+    vec_file *f = NULL;
+    /* Game images the port changes (assets.c): read the original whole,
+     * hand it over, and serve what comes back from memory. */
+    if (name && mode && !is_writable_mode(mode) && vec_asset_wants(name)) {
+        uint32_t size = 0, out_size = 0;
+        uint8_t *orig = load(open_file(name, mode), &size), *data;
+        if (orig && (data = vec_asset_patch(name, orig, size, &out_size)) && (f = calloc(1, sizeof(*f)))) {
+            free(orig);
+            f->kind = 3;
+            f->mem = data;
+            f->mem_size = out_size;
+            f->mem_owned = 1;
+        } else if (orig) {
+            f = vec_s3eFileOpenFromMemory(orig, size);   /* unchanged */
+            if (f)
+                f->mem_owned = 1;
+        }
+    }
+    if (!f) {
+        uint64_t t0 = vec_plat_time_us();
+        f = open_file(name, mode);
+        vec_prof_add(VEC_PROF_FOPEN, vec_plat_time_us() - t0, 0);
+    }
     if (f)
         f->name = strdup(name);
+#ifdef VEC_HARNESS
+    if (f && name)
+        dump_if_asked(f, name);
+#endif
     return f;
 }
 
@@ -615,7 +674,11 @@ static uint32_t buffered_read(vec_file *f, uint8_t *dst, uint32_t len)
             size_t got;
             if (f->fpos != f->pos && fseek(f->fp, (long)f->pos, SEEK_SET) != 0)
                 break;
-            got = fread(into, 1, want, f->fp);
+            {
+                uint64_t t0 = vec_plat_time_us();
+                got = fread(into, 1, want, f->fp);
+                vec_prof_add(VEC_PROF_FREAD, vec_plat_time_us() - t0, (uint32_t)got);
+            }
             f->fpos = f->pos + (int64_t)got;
             f->disk_bytes += got;
             if (!got)

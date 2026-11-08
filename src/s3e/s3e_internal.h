@@ -71,6 +71,21 @@ void vec_billing_poll(void);   /* main thread: deliver the purchase callback */
 struct vec_s3e_module;
 void vec_apply_patches(const struct vec_s3e_module *mod);   /* before the entry point */
 
+/* --- prof.c --- */
+enum { VEC_PROF_SHADER, VEC_PROF_LINK, VEC_PROF_TEXTURE, VEC_PROF_FOPEN, VEC_PROF_FREAD,
+       VEC_PROF_DECOMP, VEC_PROF_SWAP, VEC_PROF_N };
+void vec_prof_add(int cat, uint64_t us, uint32_t bytes);
+void vec_prof_frame(void);   /* once per presented frame */
+
+/* --- assets.c --- */
+int vec_asset_wants(const char *name);   /* a game file the port changes */
+/* The changed file (malloc'd), or NULL to keep the original. */
+uint8_t *vec_asset_patch(const char *name, const uint8_t *data, uint32_t size, uint32_t *out_size);
+
+/* --- menu.c --- */
+void vec_menu_install(void);   /* after the image is loaded, before the entry */
+int  vec_osexec_ext(uint32_t hash, void *table, uint32_t size);   /* 1 if provided */
+
 /* --- thread.c --- */
 int  vec_thread_is_main(void);
 

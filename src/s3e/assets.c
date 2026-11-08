@@ -1,0 +1,95 @@
+/* The port's own images (assets.S), and game images it changes on the way
+ * in. file.c asks here before reading a file.
+ *
+ *   banner_1024.png / banner_2048.png  the main menu's cross-promotion
+ *       banner (GUI_*.dz, 512x128 / 1024x256, drawn by BannerController).
+ *       The game's own image is kept and banner_overlay.png
+ *       (scripts/make_banner_overlay.py: "NOW ON PS VITA!") is blended
+ *       over its "PLAY NOW!", as the link now goes to the Vita port of
+ *       Shadow Fight 2 (menu.c).
+ */
+#include "s3e/s3e_internal.h"
+
+#include <png.h>
+#include <stdlib.h>
+#include <string.h>
+
+extern const uint8_t vec_asset_banner_overlay[], vec_asset_banner_overlay_end[];
+
+static const char *basename_of(const char *name)
+{
+    const char *b = strrchr(name, '/');
+    return b ? b + 1 : name;
+}
+
+int vec_asset_wants(const char *name)
+{
+#ifdef VEC_HARNESS
+    if (getenv("VEC_NO_ASSETS"))   /* to dump the game's own file */
+        return 0;
+#endif
+    name = basename_of(name);
+    return !strcmp(name, "banner_1024.png") || !strcmp(name, "banner_2048.png");
+}
+
+static uint8_t *decode_rgba(const uint8_t *data, uint32_t size, png_image *img)
+{
+    uint8_t *px;
+    memset(img, 0, sizeof(*img));
+    img->version = PNG_IMAGE_VERSION;
+    if (!png_image_begin_read_from_memory(img, data, size))
+        return NULL;
+    img->format = PNG_FORMAT_RGBA;
+    if (!(px = malloc(PNG_IMAGE_SIZE(*img))) || !png_image_finish_read(img, NULL, px, 0, NULL)) {
+        free(px);
+        png_image_free(img);
+        return NULL;
+    }
+    return px;
+}
+
+/* Blend the overlay over the game's banner, scaled to its size. */
+static uint8_t *compose_banner(const uint8_t *data, uint32_t size, uint32_t *out_size)
+{
+    png_image bi, oi;
+    uint8_t *bp, *op = NULL, *out = NULL;
+    png_alloc_size_t n = 0;
+    uint32_t x, y;
+
+    if (!(bp = decode_rgba(data, size, &bi)))
+        return NULL;
+    op = decode_rgba(vec_asset_banner_overlay,
+                     (uint32_t)(vec_asset_banner_overlay_end - vec_asset_banner_overlay), &oi);
+    if (!op)
+        goto done;
+    for (y = 0; y < bi.height; y++)
+        for (x = 0; x < bi.width; x++) {
+            const uint8_t *o = op + 4 * ((size_t)(y * oi.height / bi.height) * oi.width +
+                                         x * oi.width / bi.width);
+            uint8_t *b = bp + 4 * ((size_t)y * bi.width + x);
+            int c;
+            for (c = 0; c < 3; c++)
+                b[c] = (uint8_t)((o[c] * o[3] + b[c] * (255 - o[3])) / 255);
+            if (o[3] > b[3])
+                b[3] = o[3];
+        }
+    bi.format = PNG_FORMAT_RGBA;
+    if (!png_image_write_to_memory(&bi, NULL, &n, 0, bp, 0, NULL) || !(out = malloc(n)) ||
+        !png_image_write_to_memory(&bi, out, &n, 0, bp, 0, NULL)) {
+        free(out);
+        out = NULL;
+    } else {
+        *out_size = (uint32_t)n;
+    }
+done:
+    free(bp);
+    free(op);
+    return out;
+}
+
+uint8_t *vec_asset_patch(const char *name, const uint8_t *data, uint32_t size, uint32_t *out_size)
+{
+    uint8_t *out = compose_banner(data, size, out_size);
+    LOGI("assets: %s %s", basename_of(name), out ? "with the port's overlay" : "left as is (decode failed)");
+    return out;
+}

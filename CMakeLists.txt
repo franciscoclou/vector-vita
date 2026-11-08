@@ -74,6 +74,7 @@ target_link_libraries(${PROJECT_NAME}
   taihen_stub
   kubridge_stub_weak
   SceShaccCg_stub
+  png
   z
   lzma
   m
