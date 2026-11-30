@@ -42,6 +42,8 @@ scripts/make_livearea.sh
 scripts/parsedump.sh
 scripts/rea.sh
 scripts/setup.sh
+scripts/vita_agent_install.py
+scripts/vita_agent_setup.sh
 
 # --- local overrides ---
 # Per-machine IPs etc. See scripts/env.sh.
