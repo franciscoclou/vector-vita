@@ -53,6 +53,7 @@ void vec_plat_log_free_memory(const char *when);   /* vita.c */
 
 static SceAvPlayerHandle s_player;
 static volatile int s_audio_run;
+static volatile int s_audio_frames;
 
 /* --- sceAvPlayer memory --------------------------------------------------- */
 
@@ -220,6 +221,7 @@ static int audio_thread(SceSize args, void *argp)
             }
         }
         sceAudioOutOutput(port, f.pData);
+        s_audio_frames++;
     }
     if (port >= 0)
         sceAudioOutReleasePort(port);
@@ -434,8 +436,22 @@ int vec_plat_video_play(const char *path)
     glClearColor(0, 0, 0, 1);
     skip_requested();   /* take note of what is already held */
 
+    s_audio_frames = 0;
+    {
+    uint64_t last_frame = vec_plat_time_us();
+    int stalled = 0;
     while (sceAvPlayerIsActive(s_player)) {
+        uint64_t now = vec_plat_time_us();
+        /* A decoder that stops producing frames with the player still
+         * active would leave the game behind a still picture for good. */
+        if (now - last_frame > 5000000) {
+            LOGW("video: no new frame for 5 s (%d video, %d audio frames); stopping it", frames,
+                 (int)s_audio_frames);
+            stalled = 1;
+            break;
+        }
         if (sceAvPlayerGetVideoData(s_player, &frame) && frame.pData) {
+            last_frame = now;
             vw = frame.details.video.width;
             vh = frame.details.video.height;
             sceGxmTextureInitLinear(s_gxm[next], frame.pData, SCE_GXM_TEXTURE_FORMAT_YVU420P2_CSC1,
@@ -454,6 +470,9 @@ int vec_plat_video_play(const char *path)
             skipped = 1;
             break;
         }
+    }
+    if (stalled)
+        skipped = 1;   /* what the game gets: as if skipped */
     }
     LOGI("video: %s after %d frames (%ux%u)", skipped ? "skipped" : "finished", frames,
          (unsigned)vw, (unsigned)vh);
