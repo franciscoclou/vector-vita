@@ -109,11 +109,52 @@ void vec_video_map(void)
     LOGI("video: %d MB of CDRAM set aside for video (map %#x)", POOL_SIZE >> 20, (unsigned)r);
 }
 
+/* The hardware codec engine cannot use CDRAM: given the pool's memory the
+ * player logged "Vdec Codec Engine cannot be Opened, 0x80020001
+ * [0x61300000 0xe00000]" (a 14 MiB request) and stopped with no frame.
+ * So every request gets a physically contiguous main memory block of its
+ * own (phycont, vita.c leaves it free), mapped for the GPU, which reads
+ * the frames; the CDRAM pool is only a fallback. */
+#define MAX_BLOCKS 16
+static struct { void *base; SceUID uid; uint32_t size; } s_blocks[MAX_BLOCKS];
+
+static void *phycont_alloc(uint32_t align, uint32_t size)
+{
+    uint32_t sz = (size + 0xfffff) & ~0xfffffu;   /* phycont blocks come in MB */
+    void *base = NULL;
+    SceUID uid;
+    int i;
+    if (align > 0x100000)
+        return NULL;
+    for (i = 0; i < MAX_BLOCKS && s_blocks[i].base; i++) {}
+    if (i == MAX_BLOCKS)
+        return NULL;
+    uid = sceKernelAllocMemBlock("vec_video", SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW, sz, NULL);
+    if (uid < 0 || sceKernelGetMemBlockBase(uid, &base) < 0) {
+        LOGW("video: no phycont block of %u KB (%#x)", (unsigned)(sz >> 10), (unsigned)uid);
+        if (uid >= 0)
+            sceKernelFreeMemBlock(uid);
+        return NULL;
+    }
+    if (sceGxmMapMemory(base, sz, SCE_GXM_MEMORY_ATTRIB_READ | SCE_GXM_MEMORY_ATTRIB_WRITE) < 0) {
+        sceKernelFreeMemBlock(uid);
+        return NULL;
+    }
+    s_blocks[i].base = base;
+    s_blocks[i].uid = uid;
+    s_blocks[i].size = sz;
+    LOGI("video: decoder took %u KB of phycont (align %#x)", (unsigned)(size >> 10), (unsigned)align);
+    return base;
+}
+
 static void *gpu_alloc(void *arg, uint32_t align, uint32_t size)
 {
     uint32_t at;
+    void *p;
     if (align < 0x40000)
         align = 0x40000;
+    if ((p = phycont_alloc(align, size)))
+        return p;
     at = (s_pool_used + align - 1) & ~(align - 1);
     if (!s_pool || !s_pool_mapped || at + size > POOL_SIZE) {
         LOGE("video: pool cannot take a %u byte frame (%u of %u used)", (unsigned)size,
@@ -122,16 +163,25 @@ static void *gpu_alloc(void *arg, uint32_t align, uint32_t size)
     }
     s_pool_used = at + size;
     s_pool_live++;
-    LOGI("video: decoder took %u KB of the pool (align %#x, %u KB used)", (unsigned)(size >> 10),
+    LOGI("video: decoder took %u KB of the CDRAM pool (align %#x, %u KB used)", (unsigned)(size >> 10),
          (unsigned)align, (unsigned)(s_pool_used >> 10));
     return s_pool + at;
 }
 
 static void gpu_free(void *arg, void *p)
 {
+    int i;
     if (!p)
         return;
     glFinish();   /* the GPU may still be reading it */
+    for (i = 0; i < MAX_BLOCKS; i++) {
+        if (s_blocks[i].base == p) {
+            sceGxmUnmapMemory(p);
+            sceKernelFreeMemBlock(s_blocks[i].uid);
+            s_blocks[i].base = NULL;
+            return;
+        }
+    }
     if (--s_pool_live <= 0) {
         s_pool_live = 0;
         s_pool_used = 0;
