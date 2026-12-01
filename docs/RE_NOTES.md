@@ -329,6 +329,43 @@ Measured with prof.c on the Vita:
 - The game uses the 1024 asset set: 0x4a009e3c picks 2048 only when
   width x height > 921600.0 (1280x720); 960x544 is 522,240.
 
+First boot measured on the Vita with vita-agent-use (2026-12-01, build of
+Nov 8): vitaGL splash ~5 s, Nekki logo 8-12 s, loading screen 15 s, main
+menu usable at ~22 s, then 60 fps at ~6% CPU0. Where the time went:
+
+- **0-2.3 s** mapping the image; **2.3-5.3 s** inside vec_plat_gl_init
+  (CPU0 100%; vitaGL takes all free main memory above its 16 MB threshold,
+  ~175 MB, as its RAM pool). vita.c now logs each step's time.
+- **8.8 s**, a 2.9 s frame: fopen 1.2 s, fread 1.0 s. ~300 opens, nearly all
+  Derbh member opens (343 of 371 on the harness), ~6 ms each: see
+  "Derbh lookup".
+- **9.6-14.5 s**, a 5.7 s frame at 0 fps: LZMA 4.1 s, 11.3 MB of
+  animations.dz in 11,400 reads. liblzma decodes 2.7 MB/s here (22.7 MB/s
+  on the PC, so it is the CPU, not the build). compress.c now caches each
+  decoded stream in `port_cache/lzma.pack` (+ `lzma.idx`), keyed by
+  CRC-32 + Adler-32 + lengths of the whole input: 252 streams, 11.3 MB for
+  a boot to the menu. On the harness the second boot's decomp went from
+  1720 ms to 6 ms with identical frames.
+- **18 s** the intro video failed (see Videos), **20.5 s** a 3.5 s frame
+  building the menu.
+
+## Derbh lookup
+
+The user filesystem open 0x4a320a54 calls **FUN_4a3208ac(archive, name,
+mode)** for each mounted archive, newest first. Mode must be "r" or "rb";
+'/' becomes '\\', the part after the last '\\' is the member name, the rest
+the directory (none when there is no '\\', or when it is empty and
+archive+0x80 is 0). It then strcasecmp()s (0x4a35fff4, folds A-Z only) the
+name against every member: archive+0x78 names (NUL-separated, +0x6c u16
+count), and for a match asks **0x4a320804(archive, index, dir)**, which
+reads the member's list in archive+0x8c (s16 lists ended by -1; the first
+entry is 0 for no directory or 1 + an index into the names at +0x7c). The
+handle is 0x24 bytes from 0x4a31ff18: [3] = member list + 1 entry, [8] =
+archive, [0],[1],[2],[4],[5] = 0, byte +0x1c = 0, linked at the tail of
+archive+0x98 (head) / +0x94 (tail) through [2]. derbh.c replaces it (jump
+at its entry) with the same logic over a hash index per archive. Boot
+mounts 8 archives with 24-271 members.
+
 ## Label rendering (cocos2d-x Marmalade CCImage / BitmapDC)
 
 `CCLabelTTF` text is rasterised by FreeType (statically linked) in
@@ -381,7 +418,10 @@ its own pool. The hardware AVC/AAC decoders sceAvPlayer starts allocate
 their working memory as phycont memblocks, outside the memory callbacks.
 vita.c now leaves 16 MB of phycont free (vitaGL at the pinned commit:
 source/vgl.c `vglInitWithCustomThreshold`, source/utils/mem_utils.c
-`vgl_mem_init`). Not yet confirmed on the Vita.
+`vgl_mem_init`). Confirmed on the Vita (2026-12-01): the player now
+starts, and its first allocateTexture takes 3.8 MB. Its second asks for
+**14 MiB** (with numOutputVideoFrameBuffers = 5), which the 16 MB pool
+could not hold, so still no frame. Now 3 output frames and a 24 MB pool.
 
 ## Derbh decompression
 
