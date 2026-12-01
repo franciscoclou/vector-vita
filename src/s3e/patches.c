@@ -75,5 +75,6 @@ void vec_apply_patches(const vec_s3e_module *mod)
         vec_plat_flush(at, sizeof(uint32_t));
         LOGI("patch %s applied at %#x", p->name, (unsigned)p->link);
     }
+    vec_derbh_install(mod);
     vec_menu_install();
 }
