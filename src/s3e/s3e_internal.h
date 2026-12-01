@@ -51,6 +51,8 @@ void vec_file_sync(void);   /* wait for the deferred writes to reach the disk */
 void vec_file_queue_append(const char *path, uint8_t *data, uint32_t len);   /* writer thread, takes data */
 int  vec_file_disk_path(const char *name, char *out, size_t n);   /* 0 if a file is there */
 void vec_file_frame_report(int slow);   /* prof.c, once per frame */
+void *vec_calltime_wrap(const char *name, void *fn);   /* calltime.c (VEC_CALLTIME builds) */
+void vec_calltime_frame_report(int slow);   /* calltime.c, once per frame */
 
 /* --- video.c --- */
 void vec_video_poll(void);   /* main thread: deliver the stop callback */

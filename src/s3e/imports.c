@@ -80,7 +80,11 @@ void *vec_import_resolve(const char *name)
     for (t = 0; t < sizeof(tables) / sizeof(tables[0]); t++)
         for (e = tables[t]; e->name; e++)
             if (strcmp(e->name, name) == 0)
+#if VEC_CALLTIME
+                return vec_calltime_wrap(e->name, e->fn);
+#else
                 return e->fn;
+#endif
 
     /* Integer-only GL entry points are ABI-identical under softfp and
      * hardfp, so the platform's own functions can be called directly

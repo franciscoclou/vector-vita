@@ -69,10 +69,16 @@ void vec_prof_frame(void)
             }
             LOGI("%s%s)", line, any ? "" : "nothing measured");
             vec_file_frame_report(1);
+#if VEC_CALLTIME
+            vec_calltime_frame_report(1);
+#endif
             last_slow_log = now;
         }
     }
     vec_file_frame_report(0);
+#if VEC_CALLTIME
+    vec_calltime_frame_report(0);
+#endif
     for (i = 0; i < VEC_PROF_N; i++)
         s_frame_us[i] = get(&s_us[i]);
 

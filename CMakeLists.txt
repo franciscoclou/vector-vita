@@ -25,6 +25,7 @@ set(VEC_LOG_PORT "18194"         CACHE STRING "UDP port for debug logs")
 option(VEC_VERBOSE_LOG "Compile in per-frame LOGV() output" OFF)
 option(VEC_RELEASE "Public build: log to the memory card only, no network" OFF)
 option(VEC_RUN_ENTRY "Jump into the game's entry point (off until the shims exist)" OFF)
+option(VEC_CALLTIME "Time every s3e shim; slow frames name the ones they spent their time in" OFF)
 
 set(CMAKE_C_STANDARD 99)
 add_compile_options(
@@ -48,6 +49,9 @@ if(VEC_RELEASE)
 endif()
 if(VEC_RUN_ENTRY)
   add_compile_definitions(VEC_RUN_ENTRY=1)
+endif()
+if(VEC_CALLTIME)
+  add_compile_definitions(VEC_CALLTIME=1)
 endif()
 
 include_directories(src)

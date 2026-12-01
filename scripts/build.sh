@@ -26,6 +26,7 @@ for arg in "$@"; do
     clean)   rm -rf "$BUILD_DIR" ;;
     verbose) CMAKE_EXTRA+=(-DVEC_VERBOSE_LOG=ON) ;;
     entry)   CMAKE_EXTRA+=(-DVEC_RUN_ENTRY=ON) ;;
+    calltime) CMAKE_EXTRA+=(-DVEC_CALLTIME=ON) ;;
     *)       CMAKE_EXTRA+=("$arg") ;;
   esac
 done
