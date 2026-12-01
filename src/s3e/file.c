@@ -534,9 +534,16 @@ static vec_file *vec_s3eFileOpen(const char *name, const char *mode)
         }
     }
     if (!f) {
-        uint64_t t0 = vec_plat_time_us();
+        uint64_t t0 = vec_plat_time_us(), dt;
+        static int slow_logged;
         f = open_file(name, mode);
-        vec_prof_add(VEC_PROF_FOPEN, vec_plat_time_us() - t0, 0);
+        dt = vec_plat_time_us() - t0;
+        vec_prof_add(VEC_PROF_FOPEN, dt, 0);
+        if (dt > 4000 && slow_logged < 60) {
+            slow_logged++;
+            LOGI("file: open %s took %u ms (%s)", name, (unsigned)(dt / 1000),
+                 !f ? "not found" : f->kind == 2 ? "archive member" : "disk");
+        }
     }
     if (f)
         f->name = strdup(name);
