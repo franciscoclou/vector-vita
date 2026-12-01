@@ -484,6 +484,15 @@ vitaGL leaves all of phycont but 1 MB. **intro.mp4 plays on the Vita**:
 2151 frames in 86 s (25 fps), then the stop callback and the menu.
 Cross/touch skips it.
 
+The end video is played by **FUN_4a02f334** as
+`s3eVideoPlay("end_video.mp4", 1, 0, 0, 0, 0)` after registering a stop
+callback (S3E_VIDEO_STOP = 2) with the scene as user data; the intro by
+**FUN_4a0a3ba4** as `"./video/intro.mp4"`. video.c finds both under
+`Video/`. (`./end_video.mp4` and `cache://end_video.mp4` are only the
+old-version cleanup 0x4a0e1e90 deleting leftovers.) Tested on the Vita
+(2026-12-01) with a test build that served end_video.mp4 for the intro:
+450 frames in 17.9 s (25 fps, sound), "finished", stop callback, menu.
+
 ## Derbh decompression
 
 Derbh's read 0x4a32178c asks s3eCompressionDecompRead for
