@@ -182,8 +182,9 @@ static void make_parents(const char *path);
  * where a bare name is looked up before the data dir). So every stat the
  * shims make goes through cstat, which remembers results, misses included.
  * Anything that changes the filesystem (a queued or finished write job, a
- * write-mode open, a rename, a mkdir) drops the whole cache; a stat that
- * ran across such a change is not kept (the generation check). */
+ * write-mode open, a mkdir) forgets what it can have changed; a rename or a
+ * directory removal drops the whole cache. A stat that ran across any such
+ * change is not kept (the generation check). */
 #define SC_SIZE 1024
 typedef struct { char *path; int rc; struct stat st; } sc_entry;
 static sc_entry s_sc[SC_SIZE];
@@ -198,6 +199,16 @@ static uint32_t sc_hash(const char *p)
     return h;
 }
 
+/* Directory listings, for misses: most names the game checks are archive
+ * members that are not on the disk at all (a level load checks ~630, each
+ * a stat in ram/ and one in the data dir). The first lookup in a directory
+ * reads its listing once; a name not in it is missing without a stat. The
+ * memory card's filesystem ignores case, so the listing does too. */
+#define DL_MAX 64
+typedef struct { char *dir; char *names; uint32_t len; } dl_entry;   /* names: NUL-separated */
+static dl_entry s_dl[DL_MAX];
+static int s_ndl;
+
 static void stat_cache_drop(void)
 {
     int i;
@@ -207,7 +218,169 @@ static void stat_cache_drop(void)
         free(s_sc[i].path);
         s_sc[i].path = NULL;
     }
+    for (i = 0; i < s_ndl; i++) {
+        free(s_dl[i].dir);
+        free(s_dl[i].names);
+    }
+    s_ndl = 0;
     pthread_mutex_unlock(&s_sc_lock);
+}
+
+/* What a write to path can change: path itself, ancestors that were
+ * missing (a write makes its parent directories), and the listings above
+ * it, which gain names. Directories known to exist stay known: a file
+ * written below one cannot remove it. A listing only ever proves a name
+ * absent, so names are added to the ones held instead of dropping them,
+ * and one left over after a delete is harmless (that name gets a real
+ * stat). A level load writes ~15 files; dropping the whole cache on each
+ * made the next stats queue behind the writer thread (15 stats, 550 ms).
+ * Case is ignored, as the filesystem does. */
+static int is_self_or_ancestor(const char *a, const char *path)
+{
+    size_t n = strlen(a);
+    return !strncasecmp(a, path, n) && (path[n] == 0 || path[n] == '/');
+}
+
+static void listing_add_locked(const char *dir, size_t dir_len, const char *name, size_t name_len)
+{
+    int i;
+    for (i = 0; i < s_ndl; i++) {
+        dl_entry *e = &s_dl[i];
+        uint32_t at = 0;
+        char *more;
+        if (strlen(e->dir) != dir_len || strncasecmp(e->dir, dir, dir_len))
+            continue;
+        while (at < e->len) {
+            if (strlen(e->names + at) == name_len && !strncasecmp(e->names + at, name, name_len))
+                return;
+            at += (uint32_t)strlen(e->names + at) + 1;
+        }
+        if (!(more = realloc(e->names, e->len + name_len + 1))) {   /* cannot add: forget it */
+            free(e->dir);
+            free(e->names);
+            s_dl[i] = s_dl[--s_ndl];
+            return;
+        }
+        e->names = more;
+        memcpy(e->names + e->len, name, name_len);
+        e->names[e->len + name_len] = 0;
+        e->len += (uint32_t)name_len + 1;
+        return;
+    }
+}
+
+static void stat_cache_forget(const char *path)
+{
+    const char *p;
+    int i;
+    pthread_mutex_lock(&s_sc_lock);
+    s_sc_gen++;
+    for (i = 0; i < SC_SIZE; i++)
+        if (s_sc[i].path && is_self_or_ancestor(s_sc[i].path, path) &&
+            (s_sc[i].rc != 0 || !strcasecmp(s_sc[i].path, path))) {
+            free(s_sc[i].path);
+            s_sc[i].path = NULL;
+        }
+    /* every component of path, in its parent's listing */
+    for (p = strchr(path, '/'); p; p = strchr(p + 1, '/')) {
+        const char *name = p + 1, *end = strchr(name, '/');
+        size_t n = end ? (size_t)(end - name) : strlen(name);
+        if (n)
+            listing_add_locked(path, (size_t)(p - path), name, n);
+    }
+    pthread_mutex_unlock(&s_sc_lock);
+}
+
+static int cstat(const char *path, struct stat *st);
+
+/* 1 if dir's listing says name is not there; 0 if it is, or no listing. */
+static int listing_lacks(const char *dir, const char *name, uint32_t gen)
+{
+    dl_entry *e = NULL;
+    int i, lacks = 0;
+    pthread_mutex_lock(&s_sc_lock);
+    for (i = 0; i < s_ndl; i++)
+        if (!strcmp(s_dl[i].dir, dir)) {
+            e = &s_dl[i];
+            break;
+        }
+    if (!e) {
+        DIR *d;
+        struct dirent *de;
+        char *names = NULL;
+        uint32_t len = 0, cap = 0;
+        pthread_mutex_unlock(&s_sc_lock);
+        if (!(d = opendir(dir)))
+            return 0;
+        while ((de = readdir(d))) {
+            uint32_t n = (uint32_t)strlen(de->d_name) + 1;
+            if (len + n > cap) {
+                char *more = realloc(names, cap = (len + n) * 2 + 256);
+                if (!more) {
+                    free(names);
+                    closedir(d);
+                    return 0;
+                }
+                names = more;
+            }
+            memcpy(names + len, de->d_name, n);
+            len += n;
+        }
+        closedir(d);
+        pthread_mutex_lock(&s_sc_lock);
+        if (gen != s_sc_gen || s_ndl == DL_MAX) {   /* changed meanwhile, or full */
+            pthread_mutex_unlock(&s_sc_lock);
+            free(names);
+            return 0;
+        }
+        e = &s_dl[s_ndl];
+        if (!(e->dir = strdup(dir))) {
+            pthread_mutex_unlock(&s_sc_lock);
+            free(names);
+            return 0;
+        }
+        e->names = names;
+        e->len = len;
+        s_ndl++;
+    }
+    {
+        uint32_t at = 0;
+        lacks = 1;
+        while (at < e->len) {
+            if (!strcasecmp(e->names + at, name)) {
+                lacks = 0;
+                break;
+            }
+            at += (uint32_t)strlen(e->names + at) + 1;
+        }
+    }
+    pthread_mutex_unlock(&s_sc_lock);
+    return lacks;
+}
+
+/* Whether path can be ruled out without a stat: its directory is missing
+ * (asked through cstat, so that is cached too) or its listing lacks it. */
+static int known_missing(const char *path, uint32_t gen)
+{
+    char dir[512];
+    const char *slash = strrchr(path, '/'), *base;
+    struct stat dst;
+    size_t n;
+    if (!slash || slash == path)
+        return 0;
+    base = slash + 1;
+    if (!*base || !strcmp(base, ".") || !strcmp(base, ".."))
+        return 0;
+    n = (size_t)(slash - path);
+    if (n >= sizeof(dir) || !memchr(path, '/', n))   /* "ux0:data": stat it */
+        return 0;
+    memcpy(dir, path, n);
+    dir[n] = 0;
+    if (cstat(dir, &dst) != 0)
+        return 1;
+    if (!S_ISDIR(dst.st_mode))
+        return 1;
+    return listing_lacks(dir, base, gen);
 }
 
 static int cstat(const char *path, struct stat *st)
@@ -223,7 +396,11 @@ static int cstat(const char *path, struct stat *st)
     }
     gen = s_sc_gen;
     pthread_mutex_unlock(&s_sc_lock);
-    rc = stat(path, st) == 0 ? 0 : -1;
+    if (known_missing(path, gen)) {
+        memset(st, 0, sizeof(*st));
+        rc = -1;
+    } else
+        rc = stat(path, st) == 0 ? 0 : -1;
     pthread_mutex_lock(&s_sc_lock);
     if (gen == s_sc_gen) {
         char *copy = strdup(path);
@@ -312,7 +489,10 @@ static void run_job(const vec_job *j)
         remove_tree(j->path);
         break;
     }
-    stat_cache_drop();
+    if (j->type == JOB_RMDIR)
+        stat_cache_drop();   /* everything below it went too */
+    else
+        stat_cache_forget(j->path);
 }
 
 static void free_job(vec_job *j)
@@ -349,7 +529,10 @@ static void *writer_thread(void *arg)
 static void wq_push(int type, const char *path, uint8_t *data, uint32_t len)
 {
     vec_job *j = calloc(1, sizeof(*j));
-    stat_cache_drop();
+    if (type == JOB_RMDIR)
+        stat_cache_drop();
+    else
+        stat_cache_forget(path);
     if (!j || !(j->path = strdup(path))) {
         vec_job tmp = { NULL, type, (char *)path, data, len };
         run_job(&tmp);
@@ -530,7 +713,7 @@ static int is_font(const char *path)
 static void make_parents(const char *path)
 {
     char tmp[512], *p;
-    stat_cache_drop();
+    stat_cache_forget(path);
     snprintf(tmp, sizeof(tmp), "%s", path);
     for (p = tmp + 1; *p; p++) {
         if (*p == '/') {
@@ -683,7 +866,7 @@ static vec_file *open_file(const char *name, const char *mode)
         snprintf(m, sizeof(m), "%s%s", mode, strchr(mode, 'b') ? "" : "b");
         fp = fopen(path, m);
         if (is_writable_mode(mode))
-            stat_cache_drop();   /* "w", "a" and "+" can create the file */
+            stat_cache_forget(path);   /* "w", "a" and "+" can create the file */
         if (!fp) {
             s_err = S3E_FILE_ERR_NOT_FOUND;
             LOGV("s3eFileOpen(%s, %s) -> not found (%s)", name, mode, path);
@@ -1150,19 +1333,29 @@ static int32_t vec_s3eFileCheckExists(const char *name)
 {
     char path[512];
     struct stat st;
-    vec_file *f;
 
     if (!name)
         return 0;
     resolve(name, path, sizeof(path), 0);
     if (cstat(path, &st) == 0)
         return 1;
-    f = s_nuserfs ? vec_s3eFileOpen(name, "rb") : NULL;
-    if (f) {
-        vec_s3eFileClose(f);
-        return 1;
+    /* Not on the disk: ask the user filesystems (Derbh) directly. A full
+     * s3eFileOpen would also try the disk again with an fopen, a slow miss
+     * on the memory card, for every name no archive has. */
+    {
+    int i, yes = 0;
+    for (i = s_nuserfs - 1; i >= 0 && !yes; i--) {
+        void *h;
+        ufs_lock();
+        h = s_userfs[i].open(name, "rb");
+        if (h) {
+            s_userfs[i].close(h);
+            yes = 1;
+        }
+        ufs_unlock();
     }
-    return 0;
+    return yes;
+    }
 }
 
 /* s3eFileGetFileInt(path, prop): from libs3e_android.so --
