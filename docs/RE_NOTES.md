@@ -349,6 +349,14 @@ menu usable at ~22 s, then 60 fps at ~6% CPU0. Where the time went:
 - **18 s** the intro video failed (see Videos), **20.5 s** a 3.5 s frame
   building the menu.
 
+After the fixes (same day, second boot so the LZMA cache is warm, intro
+skipped): vglInit 1.1 s (vitaGL's RAM pool capped at 48 MB; it mapped
+~175 MB before, 2.8 s), the animations frame 3.7 s (decomp 21 ms), menu at
+16 s. The fopen time that is left (~2 s) is reading the archives whole
+from the card at ~12 MB/s, not Derbh's lookup. Gameplay (Story 1-1):
+60 fps at ~10% CPU0; its first load is a 9 s frame (2 s of it LZMA, cached
+from then on); swipes and the D-pad both work.
+
 ## Derbh lookup
 
 The user filesystem open 0x4a320a54 calls **FUN_4a3208ac(archive, name,
@@ -422,6 +430,14 @@ source/vgl.c `vglInitWithCustomThreshold`, source/utils/mem_utils.c
 starts, and its first allocateTexture takes 3.8 MB. Its second asks for
 **14 MiB** (with numOutputVideoFrameBuffers = 5), which the 16 MB pool
 could not hold, so still no frame. Now 3 output frames and a 24 MB pool.
+With the 24 MB pool the request fit, and the player printed (TTY, seen
+with vita-agent-use) "Vdec Codec Engine cannot be Opened, 0x80020001
+[0x61300000 0xe00000]": the **codec engine cannot use CDRAM**. Each
+allocateTexture request now gets a phycont memblock of its own (2295 KB,
+14336 KB and 1024 KB for intro.mp4, 960x540), mapped for the GPU, and
+vitaGL leaves all of phycont but 1 MB. **intro.mp4 plays on the Vita**:
+2151 frames in 86 s (25 fps), then the stop callback and the menu.
+Cross/touch skips it.
 
 ## Derbh decompression
 
