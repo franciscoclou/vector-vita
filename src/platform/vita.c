@@ -23,9 +23,13 @@ void vec_plat_log_free_memory(const char *when);
 #include <stdio.h>
 #include <string.h>
 
-/* Phycont memory vitaGL leaves for sceAvPlayer's decoders (of the ~26 MB
- * free at boot). */
-#define VEC_VIDEO_PHYCONT (16 * 1024 * 1024)
+/* Phycont memory vitaGL leaves free (of the ~26 MB free at boot): all of
+ * it but 1 MB. sceAvPlayer's decoders take their working memory there,
+ * and vita_video.c puts the player's frames and codec memory there too
+ * (~17 MB for intro.mp4). */
+#define VEC_VIDEO_PHYCONT (25 * 1024 * 1024)
+/* Main memory vitaGL may take as its RAM pool (see vec_plat_gl_init). */
+#define VEC_GL_RAM_POOL (48 * 1024 * 1024)
 /* vitaGL's own (utils/mem_utils.h, not installed): vglInitExtended passes
  * it as the threshold, so vitaGL takes no common-dialog memory. */
 #define SCE_KERNEL_MAX_MAIN_CDIALOG_MEM_SIZE 0x8C6000
@@ -166,8 +170,20 @@ void vec_plat_gl_init(int width, int height)
      * left the player stopped at once (event 1, no frame). Same RAM
      * threshold as before, cdram all (the video pool is already out), and
      * VEC_VIDEO_PHYCONT of phycont left free. */
-    vglInitWithCustomThreshold(0x100000, width, height, 0x1000000, 0, VEC_VIDEO_PHYCONT,
-                               SCE_KERNEL_MAX_MAIN_CDIALOG_MEM_SIZE, SCE_GXM_MULTISAMPLE_NONE);
+    /* vitaGL maps every byte of main memory above ram_threshold for the
+     * GPU as its RAM pool. That was ~175 MB and 2.8 s of vglInit, for a
+     * pool the game barely needs: its textures fit in the 88 MB of CDRAM.
+     * The pool is capped at VEC_GL_RAM_POOL; the rest stays free. */
+    {
+        SceKernelFreeMemorySizeInfo info;
+        int ram_threshold = 0x1000000;
+        memset(&info, 0, sizeof(info));
+        info.size = sizeof(info);
+        if (sceKernelGetFreeMemorySize(&info) >= 0 && info.size_user - VEC_GL_RAM_POOL > ram_threshold)
+            ram_threshold = info.size_user - VEC_GL_RAM_POOL;
+        vglInitWithCustomThreshold(0x100000, width, height, ram_threshold, 0, VEC_VIDEO_PHYCONT,
+                                   SCE_KERNEL_MAX_MAIN_CDIALOG_MEM_SIZE, SCE_GXM_MULTISAMPLE_NONE);
+    }
     t2 = vec_plat_time_us();
     vec_video_map();
     LOGI("gl init: shader compiler + video pool %u ms, vglInit %u ms, map %u ms",
