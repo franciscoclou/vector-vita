@@ -7,8 +7,9 @@
  * menu) and Facebook and Twitter (in the scene's button list, +0x130),
  * recognised by their handlers. Hiding a CCMenuItemSprite also hides its
  * images, which live in a shared sprite batch. And the
- * s3eOSExec extension opens links: the cross-promotion banner (Shadow
- * Fight 2 on Google Play) goes to the Vita port of Shadow Fight 2.
+ * s3eOSExec extension handles links: the cross-promotion banner (Shadow
+ * Fight 2 on Google Play; assets.c draws the Vita port over it) opens
+ * nothing.
  */
 #include "s3e/s3e_internal.h"
 #include "s3e/game.h"
@@ -27,7 +28,6 @@
 #define FACEBOOK_HANDLER    0x4a076e58
 #define TWITTER_HANDLER     0x4a076e6c
 
-#define SF2_PORT_URL "https://github.com/franciscoclou/shadowfight2-vita"
 #define AUTHOR_URL   "https://github.com/franciscoclou"
 
 typedef int (*init_fn)(void *self);
@@ -96,8 +96,8 @@ void vec_menu_install(void)
 /* --- s3eOSExec (hash 0xc121bcf7, two slots) ------------------------------
  * Wrapper 0x4a3458ac calls slot 0 as Execute(url, exit), the game's "open
  * a link"; slot 1 is taken to be Available. The
- * Nekki links are redirected: the Shadow Fight 2 banner to the Vita port,
- * anything social to the port's author. */
+ * Shadow Fight 2 banner's link is dropped (the banner only advertises the
+ * Vita port); anything social goes to the port's author. */
 
 static int32_t osexec_available(void) { return 1; }
 
@@ -106,9 +106,12 @@ static int32_t osexec_execute(const char *url, int32_t exit)
     const char *to = url;
     if (!url)
         return S3E_RESULT_ERROR;
-    if (strstr(url, "shadowfight") || strstr(url, "appsflyer"))
-        to = SF2_PORT_URL;
-    else if (strstr(url, "facebook.com") || strstr(url, "twitter.com"))
+    if (strstr(url, "shadowfight") || strstr(url, "appsflyer")) {
+        /* The banner stays (it shows the Vita port of Shadow Fight 2), but
+         * tapping it opens nothing. */
+        LOGI("s3eOSExecExecute(%s): the banner opens nothing", url);
+        return S3E_RESULT_SUCCESS;
+    } else if (strstr(url, "facebook.com") || strstr(url, "twitter.com"))
         to = AUTHOR_URL;
     LOGI("s3eOSExecExecute(%s)%s%s", url, to != url ? " -> " : "", to != url ? to : "");
     vec_plat_open_url(to);
