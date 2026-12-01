@@ -174,6 +174,70 @@ typedef struct vec_file {
 
 static void make_parents(const char *path);
 
+/* --- stat cache ----------------------------------------------------------
+ * A stat on the memory card takes ~0.7 ms on the Vita. Vector's font code
+ * asks s3eFileGetFileInt whether Fonts/Play-Bold.ttf is a file and when it
+ * was modified before drawing each label: 9036 calls, 6.5 s of the 7.9 s
+ * the Store's Tricks list took to open (each call also stats ram/ first,
+ * where a bare name is looked up before the data dir). So every stat the
+ * shims make goes through cstat, which remembers results, misses included.
+ * Anything that changes the filesystem (a queued or finished write job, a
+ * write-mode open, a rename, a mkdir) drops the whole cache; a stat that
+ * ran across such a change is not kept (the generation check). */
+#define SC_SIZE 1024
+typedef struct { char *path; int rc; struct stat st; } sc_entry;
+static sc_entry s_sc[SC_SIZE];
+static pthread_mutex_t s_sc_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint32_t s_sc_gen;
+
+static uint32_t sc_hash(const char *p)
+{
+    uint32_t h = 2166136261u;
+    while (*p)
+        h = (h ^ (uint8_t)*p++) * 16777619u;
+    return h;
+}
+
+static void stat_cache_drop(void)
+{
+    int i;
+    pthread_mutex_lock(&s_sc_lock);
+    s_sc_gen++;
+    for (i = 0; i < SC_SIZE; i++) {
+        free(s_sc[i].path);
+        s_sc[i].path = NULL;
+    }
+    pthread_mutex_unlock(&s_sc_lock);
+}
+
+static int cstat(const char *path, struct stat *st)
+{
+    uint32_t i = sc_hash(path) % SC_SIZE, gen;
+    int rc;
+    pthread_mutex_lock(&s_sc_lock);
+    if (s_sc[i].path && !strcmp(s_sc[i].path, path)) {
+        rc = s_sc[i].rc;
+        *st = s_sc[i].st;
+        pthread_mutex_unlock(&s_sc_lock);
+        return rc;
+    }
+    gen = s_sc_gen;
+    pthread_mutex_unlock(&s_sc_lock);
+    rc = stat(path, st) == 0 ? 0 : -1;
+    pthread_mutex_lock(&s_sc_lock);
+    if (gen == s_sc_gen) {
+        char *copy = strdup(path);
+        if (copy) {
+            free(s_sc[i].path);
+            s_sc[i].path = copy;
+            s_sc[i].rc = rc;
+            s_sc[i].st = *st;
+        }
+    }
+    pthread_mutex_unlock(&s_sc_lock);
+    return rc;
+}
+
 /* --- write-behind ------------------------------------------------------ */
 
 /* SF2 saved its profile on nearly every click, and on the memory card
@@ -248,6 +312,7 @@ static void run_job(const vec_job *j)
         remove_tree(j->path);
         break;
     }
+    stat_cache_drop();
 }
 
 static void free_job(vec_job *j)
@@ -284,6 +349,7 @@ static void *writer_thread(void *arg)
 static void wq_push(int type, const char *path, uint8_t *data, uint32_t len)
 {
     vec_job *j = calloc(1, sizeof(*j));
+    stat_cache_drop();
     if (!j || !(j->path = strdup(path))) {
         vec_job tmp = { NULL, type, (char *)path, data, len };
         run_job(&tmp);
@@ -439,7 +505,7 @@ static void resolve(const char *name, char *out, size_t n, int for_write)
         join(out, n, ram, norm);
         if (!for_write) {
             wq_wait(out);
-            if (stat(out, &st) != 0)
+            if (cstat(out, &st) != 0)
                 join(out, n, vec_data_dir, norm);
         }
     }
@@ -464,6 +530,7 @@ static int is_font(const char *path)
 static void make_parents(const char *path)
 {
     char tmp[512], *p;
+    stat_cache_drop();
     snprintf(tmp, sizeof(tmp), "%s", path);
     for (p = tmp + 1; *p; p++) {
         if (*p == '/') {
@@ -608,13 +675,15 @@ static vec_file *open_file(const char *name, const char *mode)
         /* A directory is not a file. glibc's fopen opens one for reading
          * (and ftell then says -1), the Vita's does not: refuse it on both,
          * so the harness sees what the Vita sees. */
-        if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
+        if (cstat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
             s_err = S3E_FILE_ERR_NOT_FOUND;
             LOGI("s3eFileOpen(%s, %s): %s is a directory", name, mode, path);
             return NULL;
         }
         snprintf(m, sizeof(m), "%s%s", mode, strchr(mode, 'b') ? "" : "b");
         fp = fopen(path, m);
+        if (is_writable_mode(mode))
+            stat_cache_drop();   /* "w", "a" and "+" can create the file */
         if (!fp) {
             s_err = S3E_FILE_ERR_NOT_FOUND;
             LOGV("s3eFileOpen(%s, %s) -> not found (%s)", name, mode, path);
@@ -1086,7 +1155,7 @@ static int32_t vec_s3eFileCheckExists(const char *name)
     if (!name)
         return 0;
     resolve(name, path, sizeof(path), 0);
-    if (stat(path, &st) == 0)
+    if (cstat(path, &st) == 0)
         return 1;
     f = s_nuserfs ? vec_s3eFileOpen(name, "rb") : NULL;
     if (f) {
@@ -1131,7 +1200,7 @@ static int64_t vec_s3eFileGetFileInt(const char *name, int32_t prop)
         }
     }
     resolve(name, path, sizeof(path), 0);
-    if (stat(path, &st) != 0) {
+    if (cstat(path, &st) != 0) {
         if (prop == 0 || prop == 1 || prop == 2)
             return 0;
         return -1;
@@ -1172,7 +1241,11 @@ static int32_t vec_s3eFileRename(const char *from, const char *to)
     resolve(to, b, sizeof(b), 1);
     wq_wait(b);
     remove(b);
-    return rename(a, b) == 0 ? S3E_RESULT_SUCCESS : S3E_RESULT_ERROR;
+    {
+    int r = rename(a, b) == 0 ? S3E_RESULT_SUCCESS : S3E_RESULT_ERROR;
+    stat_cache_drop();
+    return r;
+    }
 }
 
 /* Like a delete: queued, answered from whether the directory exists.
@@ -1281,7 +1354,7 @@ int vec_file_disk_path(const char *name, char *out, size_t n)
     if (!name || !*name)
         return -1;
     resolve(name, out, n, 0);
-    return stat(out, &st) == 0 && S_ISREG(st.st_mode) ? 0 : -1;
+    return cstat(out, &st) == 0 && S_ISREG(st.st_mode) ? 0 : -1;
 }
 
 void *vec_file_load(const char *name, uint32_t *size)
