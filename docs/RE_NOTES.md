@@ -357,6 +357,51 @@ from the card at ~12 MB/s, not Derbh's lookup. Gameplay (Story 1-1):
 60 fps at ~10% CPU0; its first load is a 9 s frame (2 s of it LZMA, cached
 from then on); swipes and the D-pad both work.
 
+### Menu screens and level loads (2026-12-01)
+
+Found with the `calltime` build (per-frame time of every s3e shim) on the
+Vita, warm LZMA cache. Before -> after:
+
+| screen | before | after |
+|---|---|---|
+| Store -> Tricks | 7.7-7.9 s | 1.2 s |
+| Credits button | 11.2 s | 0.7 s |
+| Downtown level list | 2.0 s | 0.5 s |
+| Select Location | 0.7 s | 0.2 s |
+| Story 1-1 load | ~9 s (7.4 s with the stat cache) | 6.0 s |
+
+- **Labels check the font file each time.** Before drawing each label the
+  game calls `s3eFileGetFileInt("Fonts/Play-Bold.ttf", 1)` (is a file)
+  and `(…, 5)` (modified time): 4521 of each for the Tricks list, 14,882
+  calls for the credits. The name has no drive, so each call was a stat
+  of `ram/Fonts/...` (missing) and one of the data dir's copy, ~0.7 ms
+  each on the memory card: 6.5 s of the Tricks frame. file.c now caches
+  stats.
+- **Level loads check ~630 names** with s3eFileCheckExists (`v_bg.png`,
+  `./Textures/v_bg.png`, `trick_activate.wav`…), nearly all archive
+  members that are not on the disk; about 70% are repeats. A full
+  s3eFileOpen per check also fell back to an fopen on the card when
+  Derbh said no. A Derbh open/close on its own costs ~30 µs (700 calls,
+  20 ms). file.c answers disk misses from cached directory listings and
+  asks the user filesystems directly.
+- **The game writes ~15 files during a level load.** Dropping the whole
+  stat cache on each made the next stats queue behind the writer thread
+  (15 stats, 550 ms, up to 87 ms each).
+- **LZMA cache costs at a level load:** 173 streams. Their 256 KB key
+  windows total 40 MB (63 MB at boot), already in memory (100 ms).
+  CRC-32 + Adler-32 over them took 600 ms; the lzma3 key hash takes
+  235 ms. The hits, 9.7 MB, are read from `lzma3.pack` at ~11 MB/s
+  (1.2 s). Reading them through a 1 MB read-ahead window was no faster
+  (1 MB sequential reads also ran at ~11 MB/s), nor was a pack rewritten
+  in one go, so that is the card's speed, not fragmentation. Decoding
+  them cold takes ~2.1 s.
+- **Logging stalled the game thread.** A log line written in the caller
+  (file, two UDP sends, sceClibPrintf) took ~8 ms, and 460 ms during a
+  level load. log.c now writes from a thread.
+- What is left of the Story 1-1 load (6.0 s): ~1.6 s in Derbh reads
+  (mostly the LZMA cache hits), malloc/free ~0.5 s (~200,000 calls each),
+  s3eAudioPlay 0.2 s, textures 0.13 s, and ~3.5 s of the game's own code.
+
 ## Derbh lookup
 
 The user filesystem open 0x4a320a54 calls **FUN_4a3208ac(archive, name,
