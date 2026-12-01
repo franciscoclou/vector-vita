@@ -16,12 +16,24 @@
  * with liblzma's alone decoder. Like the .s3e itself, a stream may end
  * without an end marker, so running out of input after some output is
  * the end, not an error.
+ *
+ * LZMA cache. On the Vita, liblzma decodes ~2.7 MB/s (a 444 MHz A9), and
+ * boot decodes ~11 MB of animations.dz in one 4 s frame. So an LZMA
+ * stream's whole compressed input is read at Init and hashed (CRC-32 +
+ * Adler-32 + both lengths); the first time a stream is decoded its output
+ * is appended to <data>/port_cache/lzma.pack (and its key to lzma.idx) on
+ * file.c's writer thread, and from then on a stream with that key is
+ * served from the pack without decoding. The key is the content, so the
+ * cache cannot go stale; deleting port_cache/ just rebuilds it.
  */
 #include "s3e/s3e_internal.h"
 #include "platform/platform.h"
 
+#include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <zlib.h>
 #include <lzma.h>
 
@@ -38,10 +50,215 @@ typedef struct {
     int used, type, in_eof, done;
     s3eCallback read_cb;
     void *ud;
-    z_stream z;        /* also holds the input window for LZMA and stored */
+    z_stream z;        /* also holds the input window for zlib and stored */
     lzma_stream lz;
+    /* LZMA: the whole compressed input, read at Init */
+    uint8_t *src;
+    uint32_t src_len, src_pos;
+    uint32_t crc, adler, expect;   /* key; expect = output size from the header */
+    /* LZMA, cache hit: the output, served from memory */
+    uint8_t *hit;
+    uint32_t hit_len, hit_pos;
+    /* LZMA, cache miss: the output so far, recorded for the pack */
+    uint8_t *rec;
+    uint32_t rec_len;
     uint8_t in[IN_SIZE];
 } vec_stream;
+
+/* --- LZMA cache ---------------------------------------------------------- */
+
+typedef struct {
+    uint32_t crc, adler, in_len, out_len, off;
+} cache_ent;
+
+#define CACHE_MAX_OUT (32u * 1024 * 1024)
+
+static pthread_mutex_t s_cache_lock = PTHREAD_MUTEX_INITIALIZER;
+static int s_cache_state;          /* 0 not loaded, 1 usable, -1 off */
+static cache_ent *s_idx;
+static int s_nidx, s_cap_idx;
+static uint32_t s_pack_end;        /* where the next queued append lands */
+static FILE *s_pack;               /* for reading hits */
+static char s_pack_path[300], s_idx_path[300];
+static unsigned s_hits, s_misses, s_stored;
+
+static void cache_load_locked(void)
+{
+    struct stat st;
+    FILE *fp;
+    long n = 0;
+
+    s_cache_state = -1;
+    snprintf(s_pack_path, sizeof(s_pack_path), "%s/port_cache/lzma.pack", vec_data_dir);
+    snprintf(s_idx_path, sizeof(s_idx_path), "%s/port_cache/lzma.idx", vec_data_dir);
+    if ((fp = fopen(s_idx_path, "rb"))) {
+        fseek(fp, 0, SEEK_END);
+        n = ftell(fp);
+        fseek(fp, 0, SEEK_SET);
+        if (n > 0 && n % (long)sizeof(cache_ent) == 0 && (s_idx = malloc((size_t)n)) &&
+            fread(s_idx, 1, (size_t)n, fp) == (size_t)n) {
+            s_nidx = s_cap_idx = (int)(n / (long)sizeof(cache_ent));
+        } else if (n > 0) {
+            LOGW("lzma cache: %s is damaged (%ld bytes), starting over", s_idx_path, n);
+            free(s_idx);
+            s_idx = NULL;
+            n = -1;
+        }
+        fclose(fp);
+    }
+    s_pack_end = stat(s_pack_path, &st) == 0 ? (uint32_t)st.st_size : 0;
+    if (n < 0) {
+        remove(s_idx_path);
+        remove(s_pack_path);
+        s_pack_end = 0;
+    }
+    /* An index entry past the end of the pack (a crash between the two
+     * appends) is dropped; pack bytes without an entry are only waste. */
+    {
+        int i, k = 0;
+        for (i = 0; i < s_nidx; i++)
+            if ((uint64_t)s_idx[i].off + s_idx[i].out_len <= s_pack_end)
+                s_idx[k++] = s_idx[i];
+        s_nidx = k;
+    }
+    if (s_nidx && (s_pack = fopen(s_pack_path, "rb")))
+        setvbuf(s_pack, NULL, _IONBF, 0);
+    LOGI("lzma cache: %d entries, %u KB in %s", s_nidx, (unsigned)(s_pack_end >> 10), s_pack_path);
+    s_cache_state = 1;
+}
+
+/* The cached output for a key, malloc'd, or NULL. */
+static uint8_t *cache_get(uint32_t crc, uint32_t adler, uint32_t in_len, uint32_t out_len)
+{
+    uint8_t *out = NULL;
+    int i;
+    pthread_mutex_lock(&s_cache_lock);
+    if (!s_cache_state)
+        cache_load_locked();
+    for (i = 0; s_pack && i < s_nidx; i++) {
+        const cache_ent *e = &s_idx[i];
+        if (e->crc != crc || e->adler != adler || e->in_len != in_len || e->out_len != out_len)
+            continue;
+        if ((out = malloc(out_len ? out_len : 1)) &&
+            (fseek(s_pack, (long)e->off, SEEK_SET) != 0 || fread(out, 1, out_len, s_pack) != out_len)) {
+            LOGW("lzma cache: cannot read %u bytes at %u", (unsigned)out_len, (unsigned)e->off);
+            free(out);
+            out = NULL;
+        }
+        break;
+    }
+    if (out)
+        s_hits++;
+    else
+        s_misses++;
+    pthread_mutex_unlock(&s_cache_lock);
+    return out;
+}
+
+/* Queue a decoded stream for the pack; takes ownership of out. */
+static void cache_put(uint32_t crc, uint32_t adler, uint32_t in_len, uint8_t *out, uint32_t out_len)
+{
+    cache_ent *e;
+    pthread_mutex_lock(&s_cache_lock);
+    if (s_cache_state != 1 || (uint64_t)s_pack_end + out_len > 0x7fffffffu ||
+        !(e = malloc(sizeof(*e)))) {
+        pthread_mutex_unlock(&s_cache_lock);
+        free(out);
+        return;
+    }
+    e->crc = crc;
+    e->adler = adler;
+    e->in_len = in_len;
+    e->out_len = out_len;
+    e->off = s_pack_end;
+    s_pack_end += out_len;
+    s_stored++;
+    if (s_stored == 1 || s_stored % 100 == 0)
+        LOGI("lzma cache: storing stream %u (%u KB; %u hits, %u misses so far)", s_stored,
+             (unsigned)(out_len >> 10), s_hits, s_misses);
+    pthread_mutex_unlock(&s_cache_lock);
+    /* Pack first: the writer thread runs jobs in order, so an index entry
+     * never reaches the disk before its data. */
+    vec_file_queue_append(s_pack_path, out, out_len);
+    vec_file_queue_append(s_idx_path, (uint8_t *)e, sizeof(*e));
+}
+
+/* Read the rest of an LZMA stream's input (the first window is in s->in). */
+static int slurp(vec_stream *s)
+{
+    uint32_t cap = s->z.avail_in + IN_SIZE;
+    if (!(s->src = malloc(cap)))
+        return -1;
+    memcpy(s->src, s->z.next_in, s->z.avail_in);
+    s->src_len = s->z.avail_in;
+    s->z.avail_in = 0;
+    while (!s->in_eof) {
+        vec_read_req req;
+        int32_t n;
+        if (cap - s->src_len < IN_SIZE) {
+            uint8_t *p = realloc(s->src, cap * 2);
+            if (!p)
+                return -1;
+            s->src = p;
+            cap *= 2;
+        }
+        req.buf = s->src + s->src_len;
+        req.len = IN_SIZE;
+        n = s->read_cb(&req, s->ud);
+        if (n < 0)
+            n = 0;
+        if (n < IN_SIZE)
+            s->in_eof = 1;
+        s->src_len += (uint32_t)n;
+    }
+    return 0;
+}
+
+/* LZMA Init after the sniff: take the input, then a hit or a decoder. */
+static int lzma_start(vec_stream *s)
+{
+    lzma_stream init = LZMA_STREAM_INIT;
+    lzma_ret r;
+    uint64_t size = 0;
+    int i;
+
+    if (slurp(s) < 0) {
+        LOGE("s3eCompressionDecompInit: no memory for an LZMA stream's input");
+        return -1;
+    }
+    if (s->src_len >= 13) {
+        for (i = 0; i < 8; i++)
+            size |= (uint64_t)s->src[5 + i] << (8 * i);
+        if (size && size <= CACHE_MAX_OUT) {
+            s->expect = (uint32_t)size;
+            s->crc = (uint32_t)crc32(0L, s->src, s->src_len);
+            s->adler = (uint32_t)adler32(1L, s->src, s->src_len);
+            if ((s->hit = cache_get(s->crc, s->adler, s->src_len, s->expect))) {
+                s->hit_len = s->expect;
+                free(s->src);
+                s->src = NULL;
+                return 0;
+            }
+            s->rec = malloc(s->expect);   /* NULL: decode without recording */
+        }
+    }
+    s->lz = init;
+    if ((r = lzma_alone_decoder(&s->lz, UINT64_MAX)) != LZMA_OK) {
+        LOGE("s3eCompressionDecompInit: lzma_alone_decoder failed (%d)", (int)r);
+        return -1;
+    }
+    s->lz.next_in = s->src;
+    s->lz.avail_in = s->src_len;
+    return 0;
+}
+
+static void stream_free(vec_stream *s)
+{
+    free(s->src);
+    free(s->hit);
+    free(s->rec);
+    free(s);
+}
 
 static vec_stream *s_streams[MAX_STREAMS];
 
@@ -103,12 +320,10 @@ static int32_t vec_s3eCompressionDecompInit(uint32_t type, s3eCallback read_cb, 
             return 0;
         }
     } else if (type == T_LZMA) {
-        lzma_stream init = LZMA_STREAM_INIT;
-        lzma_ret r;
-        s->lz = init;
-        if ((r = lzma_alone_decoder(&s->lz, UINT64_MAX)) != LZMA_OK) {
-            LOGE("s3eCompressionDecompInit: lzma_alone_decoder failed (%d)", (int)r);
-            free(s);
+        if (lzma_start(s) < 0) {
+            if (!s->hit)
+                lzma_end(&s->lz);
+            stream_free(s);
             return 0;
         }
     }
@@ -145,30 +360,44 @@ static int32_t decomp_read(int32_t h, void *buf, int32_t *len)
             s->z.avail_in -= n;
             got += (int32_t)n;
         }
+    } else if (s->type == T_LZMA && s->hit) {
+        uint32_t n = s->hit_len - s->hit_pos;
+        if (n > (uint32_t)want)
+            n = (uint32_t)want;
+        memcpy(buf, s->hit + s->hit_pos, n);
+        s->hit_pos += n;
+        got = (int32_t)n;
     } else if (s->type == T_LZMA) {
         s->lz.next_out = buf;
         s->lz.avail_out = (size_t)want;
         while (!s->done && s->lz.avail_out) {
             lzma_ret r;
-            size_t used;
-            if (!fill(s) && s->in_eof) {
-                s->done = 1;   /* no end marker: the input running out is the end */
-                break;
-            }
-            s->lz.next_in = s->z.next_in;
-            s->lz.avail_in = s->z.avail_in;
+            size_t before_in = s->lz.avail_in, before_out = s->lz.avail_out;
+            /* All the input is already here, so no progress means the end:
+             * a stream without an end marker just runs out of input. (The
+             * call is still made with no input left: the decoder may hold
+             * output that did not fit last time.) */
             r = lzma_code(&s->lz, LZMA_RUN);
-            used = s->z.avail_in - s->lz.avail_in;
-            s->z.next_in += used;
-            s->z.avail_in -= (uInt)used;
             if (r == LZMA_STREAM_END) {
                 s->done = 1;
-            } else if (r != LZMA_OK && r != LZMA_BUF_ERROR) {
+            } else if (r == LZMA_BUF_ERROR ||
+                       (r == LZMA_OK && before_in == s->lz.avail_in && before_out == s->lz.avail_out)) {
+                s->done = 1;   /* no progress possible: the input ends mid-stream */
+            } else if (r != LZMA_OK) {
                 LOGW("s3eCompression %d: LZMA error %d", h, (int)r);
                 s->done = 1;
             }
         }
         got = want - (int32_t)s->lz.avail_out;
+        if (s->rec) {
+            if (s->rec_len + (uint32_t)got <= s->expect) {
+                memcpy(s->rec + s->rec_len, buf, (size_t)got);
+                s->rec_len += (uint32_t)got;
+            } else {
+                free(s->rec);   /* more output than the header said: do not cache */
+                s->rec = NULL;
+            }
+        }
     } else {
         s->z.next_out = buf;
         s->z.avail_out = (uInt)want;
@@ -207,11 +436,17 @@ static int32_t vec_s3eCompressionDecompFinal(int32_t h)
     vec_stream *s = h >= 1 && h <= MAX_STREAMS ? s_streams[h - 1] : NULL;
     if (!s)
         return S3E_RESULT_ERROR;
-    if (s->type == T_ZLIB || s->type == T_GZIP)
+    if (s->type == T_ZLIB || s->type == T_GZIP) {
         inflateEnd(&s->z);
-    else if (s->type == T_LZMA)
+    } else if (s->type == T_LZMA && !s->hit) {
         lzma_end(&s->lz);
-    free(s);
+        /* Only a stream decoded to the size its header gives is stored. */
+        if (s->rec && s->rec_len == s->expect) {
+            cache_put(s->crc, s->adler, s->src_len, s->rec, s->rec_len);
+            s->rec = NULL;
+        }
+    }
+    stream_free(s);
     s_streams[h - 1] = NULL;
     return S3E_RESULT_SUCCESS;
 }

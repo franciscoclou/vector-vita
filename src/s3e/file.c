@@ -321,6 +321,13 @@ static void wq_push(int type, const char *path, uint8_t *data, uint32_t len)
     pthread_mutex_unlock(&s_wq_lock);
 }
 
+/* Append data (ownership taken) to a disk path on the writer thread, for
+ * the port's own caches (compress.c). Bypasses the s3e drives. */
+void vec_file_queue_append(const char *path, uint8_t *data, uint32_t len)
+{
+    wq_push(JOB_APPEND, path, data, len);
+}
+
 /* path itself, or a file under the directory path. */
 static int path_covers(const char *query, const char *job)
 {

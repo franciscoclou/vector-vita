@@ -48,6 +48,7 @@ int  vec_quit_requested(void);
 /* --- file.c --- */
 void *vec_file_load(const char *name, uint32_t *size);   /* whole file, malloc'd */
 void vec_file_sync(void);   /* wait for the deferred writes to reach the disk */
+void vec_file_queue_append(const char *path, uint8_t *data, uint32_t len);   /* writer thread, takes data */
 int  vec_file_disk_path(const char *name, char *out, size_t n);   /* 0 if a file is there */
 void vec_file_frame_report(int slow);   /* prof.c, once per frame */
 
@@ -71,6 +72,7 @@ void vec_billing_poll(void);   /* main thread: deliver the purchase callback */
 /* --- patches.c --- */
 struct vec_s3e_module;
 void vec_apply_patches(const struct vec_s3e_module *mod);   /* before the entry point */
+void vec_derbh_install(const struct vec_s3e_module *mod);   /* derbh.c, from vec_apply_patches */
 
 /* --- prof.c --- */
 enum { VEC_PROF_SHADER, VEC_PROF_LINK, VEC_PROF_TEXTURE, VEC_PROF_FOPEN, VEC_PROF_FREAD,
