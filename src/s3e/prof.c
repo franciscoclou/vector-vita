@@ -44,6 +44,7 @@ void vec_prof_frame(void)
     uint64_t now = vec_plat_time_us(), dt;
     int i;
 
+    vec_compress_frame();
     if (!last_frame) {
         last_frame = window_start = now;
         for (i = 0; i < VEC_PROF_N; i++)

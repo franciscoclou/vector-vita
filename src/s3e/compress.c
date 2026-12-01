@@ -166,39 +166,80 @@ static uint8_t *cache_get(uint32_t crc, uint32_t adler, uint32_t in_len, uint32_
 }
 
 /* Queue a decoded stream for the pack; takes ownership of out. */
+/* Streams decoded but not yet queued for the disk. One append job per
+ * stream (two file opens on the memory card each) backed the writer
+ * thread up by ~500 jobs on a first boot, and the game's own save waited
+ * behind them: a 10 s frame. They are collected here and queued once per
+ * frame by vec_compress_frame. */
+static uint8_t *s_pend_pack, *s_pend_idx;
+static uint32_t s_pend_pack_len, s_pend_pack_cap, s_pend_idx_len, s_pend_idx_cap;
+
+static int grow(uint8_t **buf, uint32_t *cap, uint32_t need)
+{
+    uint32_t n = *cap ? *cap : 256 * 1024;
+    uint8_t *p;
+    while (n < need)
+        n *= 2;
+    if (n == *cap)
+        return 0;
+    if (!(p = realloc(*buf, n)))
+        return -1;
+    *buf = p;
+    *cap = n;
+    return 0;
+}
+
+/* Record a decoded stream for the pack; takes ownership of out. */
 static void cache_put(uint32_t crc, uint32_t adler, uint32_t in_len, uint8_t *out, uint32_t out_len)
 {
-    cache_ent *e;
+    cache_ent e;
     pthread_mutex_lock(&s_cache_lock);
     if (s_cache_state != 1 || (uint64_t)s_pack_end + out_len > 0x7fffffffu ||
-        !(e = malloc(sizeof(*e)))) {
+        grow(&s_pend_pack, &s_pend_pack_cap, s_pend_pack_len + out_len) < 0 ||
+        grow(&s_pend_idx, &s_pend_idx_cap, s_pend_idx_len + (uint32_t)sizeof(e)) < 0) {
         pthread_mutex_unlock(&s_cache_lock);
         free(out);
         return;
     }
-    e->crc = crc;
-    e->adler = adler;
-    e->in_len = in_len;
-    e->out_len = out_len;
-    e->off = s_pack_end;
+    e.crc = crc;
+    e.adler = adler;
+    e.in_len = in_len;
+    e.out_len = out_len;
+    e.off = s_pack_end;
+    memcpy(s_pend_pack + s_pend_pack_len, out, out_len);
+    memcpy(s_pend_idx + s_pend_idx_len, &e, sizeof(e));
+    s_pend_pack_len += out_len;
+    s_pend_idx_len += (uint32_t)sizeof(e);
     s_pack_end += out_len;
     s_stored++;
     if (s_stored == 1 || s_stored % 100 == 0)
         LOGI("lzma cache: storing stream %u (%u KB; %u hits, %u misses so far)", s_stored,
              (unsigned)(out_len >> 10), s_hits, s_misses);
     pthread_mutex_unlock(&s_cache_lock);
+    free(out);
+}
+
+/* Once per frame (prof.c): queue what was decoded since the last frame. */
+void vec_compress_frame(void)
+{
+    uint8_t *pack, *idx;
+    uint32_t pack_len, idx_len;
+    if (!s_pend_idx_len)
+        return;   /* unlocked peek: a stream recorded meanwhile goes next frame */
+    pthread_mutex_lock(&s_cache_lock);
+    pack = s_pend_pack;
+    pack_len = s_pend_pack_len;
+    idx = s_pend_idx;
+    idx_len = s_pend_idx_len;
+    s_pend_pack = s_pend_idx = NULL;
+    s_pend_pack_len = s_pend_pack_cap = s_pend_idx_len = s_pend_idx_cap = 0;
+    pthread_mutex_unlock(&s_cache_lock);
+    LOGI("lzma cache: writing %u streams (%u KB)", (unsigned)(idx_len / sizeof(cache_ent)),
+         (unsigned)(pack_len >> 10));
     /* Pack first: the writer thread runs jobs in order, so an index entry
      * never reaches the disk before its data. */
-    {
-        static int slow_logged;
-        uint64_t t0 = vec_plat_time_us(), dt;
-        vec_file_queue_append(s_pack_path, out, out_len);
-        vec_file_queue_append(s_idx_path, (uint8_t *)e, sizeof(*e));
-        dt = vec_plat_time_us() - t0;
-        if (dt > 5000 && slow_logged++ < 10)
-            LOGI("lzma cache: queueing a %u KB stream took %u ms", (unsigned)(out_len >> 10),
-                 (unsigned)(dt / 1000));
-    }
+    vec_file_queue_append(s_pack_path, pack, pack_len);
+    vec_file_queue_append(s_idx_path, idx, idx_len);
 }
 
 /* Read up to KEY_WIN bytes of an LZMA stream's input (the first window

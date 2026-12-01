@@ -79,6 +79,7 @@ enum { VEC_PROF_SHADER, VEC_PROF_LINK, VEC_PROF_TEXTURE, VEC_PROF_FOPEN, VEC_PRO
        VEC_PROF_DECOMP, VEC_PROF_DINIT, VEC_PROF_SWAP, VEC_PROF_N };
 void vec_prof_add(int cat, uint64_t us, uint32_t bytes);
 void vec_prof_frame(void);   /* once per presented frame */
+void vec_compress_frame(void);   /* compress.c: queue the LZMA cache's new streams */
 
 /* --- assets.c --- */
 int vec_asset_wants(const char *name);   /* a game file the port changes */
