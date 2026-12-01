@@ -20,9 +20,9 @@
  * LZMA cache. On the Vita, liblzma decodes ~2.7 MB/s (a 444 MHz A9), and
  * boot decodes ~11 MB of animations.dz in one 4 s frame. So at Init the
  * first KEY_WIN bytes of an LZMA stream's input are read and hashed
- * (CRC-32 + Adler-32 + the window's length + the output size from the
+ * (64 bits of key_hash + the window's length + the output size from the
  * header); the first time a stream is decoded its output is appended to
- * <data>/port_cache/lzma2.pack (and its key to lzma2.idx) on file.c's
+ * <data>/port_cache/lzma3.pack (and its key to lzma3.idx) on file.c's
  * writer thread, and from then on a stream with that key is served from
  * the pack without decoding. Derbh's input callback is not bounded by the
  * stream: it hands out the rest of the archive (megabytes), so the key
@@ -60,7 +60,7 @@ typedef struct {
     /* LZMA: the first KEY_WIN bytes of input, read at Init (the key) */
     uint8_t *src;
     uint32_t src_len;
-    uint32_t crc, adler, expect;   /* key; expect = output size from the header */
+    uint32_t h1, h2, expect;   /* key; expect = output size from the header */
     /* LZMA, cache hit: the output, served from memory */
     uint8_t *hit;
     uint32_t hit_len, hit_pos;
@@ -73,7 +73,7 @@ typedef struct {
 /* --- LZMA cache ---------------------------------------------------------- */
 
 typedef struct {
-    uint32_t crc, adler, in_len, out_len, off;
+    uint32_t h1, h2, in_len, out_len, off;
 } cache_ent;
 
 #define CACHE_MAX_OUT (32u * 1024 * 1024)
@@ -99,8 +99,13 @@ static void cache_load_locked(void)
     remove(s_pack_path);   /* version 1, keyed on the whole input: never matches */
     snprintf(s_pack_path, sizeof(s_pack_path), "%s/port_cache/lzma.idx", vec_data_dir);
     remove(s_pack_path);
+    /* version 2, keyed on CRC-32 + Adler-32 of the window: never matches */
     snprintf(s_pack_path, sizeof(s_pack_path), "%s/port_cache/lzma2.pack", vec_data_dir);
-    snprintf(s_idx_path, sizeof(s_idx_path), "%s/port_cache/lzma2.idx", vec_data_dir);
+    remove(s_pack_path);
+    snprintf(s_pack_path, sizeof(s_pack_path), "%s/port_cache/lzma2.idx", vec_data_dir);
+    remove(s_pack_path);
+    snprintf(s_pack_path, sizeof(s_pack_path), "%s/port_cache/lzma3.pack", vec_data_dir);
+    snprintf(s_idx_path, sizeof(s_idx_path), "%s/port_cache/lzma3.idx", vec_data_dir);
     if ((fp = fopen(s_idx_path, "rb"))) {
         fseek(fp, 0, SEEK_END);
         n = ftell(fp);
@@ -137,8 +142,36 @@ static void cache_load_locked(void)
     s_cache_state = 1;
 }
 
+/* The key's hash: xxHash32's four-lane core over the window, finished two
+ * ways for 64 bits. CRC-32 + Adler-32 (the version 2 key) cost ~600 ms of
+ * a 7.4 s level load on the Vita: 173 streams, 40 MB of windows. */
+static uint32_t rotl(uint32_t x, int r) { return (x << r) | (x >> (32 - r)); }
+
+static void key_hash(const uint8_t *p, uint32_t len, uint32_t *h1, uint32_t *h2)
+{
+    enum { P1 = 2654435761u, P2 = 2246822519u, P3 = 3266489917u, P4 = 668265263u, P5 = 374761393u };
+    uint32_t v1 = P1 + P2, v2 = P2, v3 = 0, v4 = 0u - P1, a, b, w;
+    uint32_t i = 0, n = len & ~15u;
+    for (; i < n; i += 16) {
+        memcpy(&w, p + i, 4);      v1 = rotl(v1 + w * P2, 13) * P1;
+        memcpy(&w, p + i + 4, 4);  v2 = rotl(v2 + w * P2, 13) * P1;
+        memcpy(&w, p + i + 8, 4);  v3 = rotl(v3 + w * P2, 13) * P1;
+        memcpy(&w, p + i + 12, 4); v4 = rotl(v4 + w * P2, 13) * P1;
+    }
+    a = rotl(v1, 1) + rotl(v2, 7) + rotl(v3, 12) + rotl(v4, 18) + len;
+    b = (v1 ^ rotl(v2, 5)) * P3 + (v3 ^ rotl(v4, 11)) * P4 + len * P5;
+    for (; i < len; i++) {
+        a = rotl(a + p[i] * P5, 11) * P1;
+        b = rotl(b ^ (p[i] * P1), 7) * P2;
+    }
+    a ^= a >> 15; a *= P2; a ^= a >> 13; a *= P3; a ^= a >> 16;
+    b ^= b >> 16; b *= P3; b ^= b >> 13; b *= P2; b ^= b >> 15;
+    *h1 = a;
+    *h2 = b;
+}
+
 /* The cached output for a key, malloc'd, or NULL. */
-static uint8_t *cache_get(uint32_t crc, uint32_t adler, uint32_t in_len, uint32_t out_len)
+static uint8_t *cache_get(uint32_t h1, uint32_t h2, uint32_t in_len, uint32_t out_len)
 {
     uint8_t *out = NULL;
     int i;
@@ -147,7 +180,7 @@ static uint8_t *cache_get(uint32_t crc, uint32_t adler, uint32_t in_len, uint32_
         cache_load_locked();
     for (i = 0; s_pack && i < s_nidx; i++) {
         const cache_ent *e = &s_idx[i];
-        if (e->crc != crc || e->adler != adler || e->in_len != in_len || e->out_len != out_len)
+        if (e->h1 != h1 || e->h2 != h2 || e->in_len != in_len || e->out_len != out_len)
             continue;
         if ((out = malloc(out_len ? out_len : 1)) &&
             (fseek(s_pack, (long)e->off, SEEK_SET) != 0 || fread(out, 1, out_len, s_pack) != out_len)) {
@@ -190,7 +223,7 @@ static int grow(uint8_t **buf, uint32_t *cap, uint32_t need)
 }
 
 /* Record a decoded stream for the pack; takes ownership of out. */
-static void cache_put(uint32_t crc, uint32_t adler, uint32_t in_len, uint8_t *out, uint32_t out_len)
+static void cache_put(uint32_t h1, uint32_t h2, uint32_t in_len, uint8_t *out, uint32_t out_len)
 {
     cache_ent e;
     pthread_mutex_lock(&s_cache_lock);
@@ -201,8 +234,8 @@ static void cache_put(uint32_t crc, uint32_t adler, uint32_t in_len, uint8_t *ou
         free(out);
         return;
     }
-    e.crc = crc;
-    e.adler = adler;
+    e.h1 = h1;
+    e.h2 = h2;
     e.in_len = in_len;
     e.out_len = out_len;
     e.off = s_pack_end;
@@ -300,9 +333,8 @@ static int lzma_start(vec_stream *s)
             size |= (uint64_t)s->src[5 + i] << (8 * i);
         if (size && size <= CACHE_MAX_OUT) {
             s->expect = (uint32_t)size;
-            s->crc = (uint32_t)crc32(0L, s->src, s->src_len);
-            s->adler = (uint32_t)adler32(1L, s->src, s->src_len);
-            if ((s->hit = cache_get(s->crc, s->adler, s->src_len, s->expect))) {
+            key_hash(s->src, s->src_len, &s->h1, &s->h2);
+            if ((s->hit = cache_get(s->h1, s->h2, s->src_len, s->expect))) {
                 s->hit_len = s->expect;
                 return 0;
             }
@@ -511,7 +543,7 @@ static int32_t vec_s3eCompressionDecompFinal(int32_t h)
         lzma_end(&s->lz);
         /* Only a stream decoded to the size its header gives is stored. */
         if (s->rec && s->rec_len == s->expect) {
-            cache_put(s->crc, s->adler, s->src_len, s->rec, s->rec_len);
+            cache_put(s->h1, s->h2, s->src_len, s->rec, s->rec_len);
             s->rec = NULL;
         }
     }
