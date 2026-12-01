@@ -154,9 +154,11 @@ void vec_plat_gl_init(int width, int height)
      * threshold leaves the rest of main memory to the game's heap. */
     /* Compiled shaders persist here, so only the first boot (and the first
      * sight of each effect) pays for SceShaccCg. */
+    uint64_t t0 = vec_plat_time_us(), t1, t2;
     vglSetShaderCachePath("ux0:data/vector/shader_cache");
     vglSetupRuntimeShaderCompiler(SHARK_OPT_UNSAFE, SHARK_ENABLE, SHARK_ENABLE, SHARK_ENABLE);
     vec_video_reserve();   /* CDRAM for video, before vitaGL takes it all */
+    t1 = vec_plat_time_us();
     /* vglInitExtended would take every free byte of phycont memory for
      * vitaGL's pool (its phycont threshold is 0). sceAvPlayer's hardware
      * AVC and AAC decoders allocate their working memory as phycont
@@ -166,7 +168,11 @@ void vec_plat_gl_init(int width, int height)
      * VEC_VIDEO_PHYCONT of phycont left free. */
     vglInitWithCustomThreshold(0x100000, width, height, 0x1000000, 0, VEC_VIDEO_PHYCONT,
                                SCE_KERNEL_MAX_MAIN_CDIALOG_MEM_SIZE, SCE_GXM_MULTISAMPLE_NONE);
+    t2 = vec_plat_time_us();
     vec_video_map();
+    LOGI("gl init: shader compiler + video pool %u ms, vglInit %u ms, map %u ms",
+         (unsigned)((t1 - t0) / 1000), (unsigned)((t2 - t1) / 1000),
+         (unsigned)((vec_plat_time_us() - t2) / 1000));
     vec_plat_log_free_memory("after vitaGL started");
     s_gl_inited = 1;
 }
