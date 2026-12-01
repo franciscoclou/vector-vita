@@ -40,6 +40,11 @@
 #define SCREEN_W 960
 #define SCREEN_H 544
 #define NTEX 5
+/* Frames the decoder keeps in flight. With 5 the player asked for 14 MiB
+ * on top of its 3.8 MB workspace and overflowed the 16 MB pool on the Vita
+ * (no frame was ever decoded); 3 still leaves the GPU two frames to finish
+ * reading one before the decoder reuses it. */
+#define NFRAMEBUF 3
 #define ATTR_POS 6
 #define ATTR_UV  7
 #define AUDIO_GRAIN 1024
@@ -65,7 +70,7 @@ static void mem_free(void *arg, void *p)
 }
 
 /* Frames: the hardware decoder writes into physically contiguous video
- * memory (CDRAM). vitaGL takes all of CDRAM when it starts, so 16 MB are
+ * memory (CDRAM). vitaGL takes all of CDRAM when it starts, so POOL_SIZE is
  * set aside first (vec_video_reserve, before vglInit) and mapped for the
  * GPU after (vec_video_map). A 960x540 frame is ~1 MB with its alignment;
  * the decoder asks for a handful. One video plays at a time, so the pool is
@@ -74,7 +79,9 @@ static void mem_free(void *arg, void *p)
  * 0x80024309), vitaGL's pools (the decoder produced no frame). Those all
  * failed for another reason too: vitaGL had taken every byte of phycont
  * memory, which the decoders need (vec_plat_gl_init leaves them some). */
-#define POOL_SIZE (16 * 1024 * 1024)
+/* 24 MB: 16 was too small for the player's first request (see NFRAMEBUF).
+ * vitaGL still gets 88 MB of CDRAM, far more than the game's textures. */
+#define POOL_SIZE (24 * 1024 * 1024)
 
 static uint8_t *s_pool;
 static uint32_t s_pool_used;
@@ -334,7 +341,7 @@ int vec_plat_video_play(const char *path)
     init.eventReplacement.eventCallback = on_event;
     init.debugLevel = 0;
     init.basePriority = 0xa0;
-    init.numOutputVideoFrameBuffers = NTEX;   /* one per texture, as in Rinnegatamante's ports */
+    init.numOutputVideoFrameBuffers = NFRAMEBUF;
     init.autoStart = 1;
     s_player = sceAvPlayerInit(&init);
     /* The handle is a pointer (0x81xxxxxx on the Vita), so it reads as
