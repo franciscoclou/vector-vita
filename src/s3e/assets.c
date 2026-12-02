@@ -25,12 +25,12 @@ extern const uint8_t vec_asset_banner_overlay[], vec_asset_banner_overlay_end[];
 
 #define GLYPH(n) extern const uint8_t vec_asset_btn_##n[], vec_asset_btn_##n##_end[];
 GLYPH(cross) GLYPH(circle) GLYPH(triangle) GLYPH(square) GLYPH(dpad_up) GLYPH(dpad_down)
-GLYPH(dpad_left) GLYPH(dpad_right) GLYPH(start) GLYPH(select)
+GLYPH(dpad_left) GLYPH(dpad_right) GLYPH(start) GLYPH(select) GLYPH(l) GLYPH(r)
 #undef GLYPH
 #define GLYPH(n) { "vecport_btn_" #n ".png", vec_asset_btn_##n, vec_asset_btn_##n##_end },
 static const struct { const char *name; const uint8_t *data, *end; } s_own[] = {
     GLYPH(cross) GLYPH(circle) GLYPH(triangle) GLYPH(square) GLYPH(dpad_up) GLYPH(dpad_down)
-    GLYPH(dpad_left) GLYPH(dpad_right) GLYPH(start) GLYPH(select)
+    GLYPH(dpad_left) GLYPH(dpad_right) GLYPH(start) GLYPH(select) GLYPH(l) GLYPH(r)
 };
 #undef GLYPH
 

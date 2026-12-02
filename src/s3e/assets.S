@@ -21,5 +21,7 @@ vec_asset_\name\()_end:
     asset btn_dpad_right, "assets/controls/vecport_btn_dpad_right.png"
     asset btn_start, "assets/controls/vecport_btn_start.png"
     asset btn_select, "assets/controls/vecport_btn_select.png"
+    asset btn_l, "assets/controls/vecport_btn_l.png"
+    asset btn_r, "assets/controls/vecport_btn_r.png"
 
     .section .note.GNU-stack, "", %progbits

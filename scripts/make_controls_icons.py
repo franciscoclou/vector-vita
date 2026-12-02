@@ -90,9 +90,10 @@ def dpad(direction):
     return finish(img, S)
 
 
-def pill(label):
-    """START / SELECT: a rounded pill with the word."""
-    w, h = 176, 72
+def pill(label, w=176):
+    """START / SELECT, and the L / R shoulders (narrower): a rounded pill
+    with the word."""
+    h = 72
     n_w, n_h = w * SS, h * SS
     img = Image.new("RGBA", (n_w, n_h), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
@@ -101,7 +102,7 @@ def pill(label):
     d.rounded_rectangle([pad, pad, n_w - pad, n_h - pad], radius=(n_h - 2 * pad) / 2, fill=RING + (255,))
     d.rounded_rectangle([pad + ring, pad + ring, n_w - pad - ring, n_h - pad - ring],
                         radius=(n_h - 2 * pad - 2 * ring) / 2, fill=FACE + (255,))
-    f = ImageFont.truetype(FONT, int(n_h * 0.36))
+    f = ImageFont.truetype(FONT, int(n_h * (0.36 if len(label) > 1 else 0.5)))
     tw = d.textlength(label, font=f)
     asc, desc = f.getmetrics()
     d.text(((n_w - tw) / 2, (n_h - asc - desc * 0.2) / 2), label, font=f, fill=RING + (255,))
@@ -117,6 +118,8 @@ def main():
         icons["dpad_" + direction] = dpad(direction)
     icons["start"] = pill("START")
     icons["select"] = pill("SELECT")
+    icons["l"] = pill("L", 112)
+    icons["r"] = pill("R", 112)
     for name, img in icons.items():
         path = os.path.join(OUT, "vecport_btn_%s.png" % name)
         img.save(path, optimize=True)

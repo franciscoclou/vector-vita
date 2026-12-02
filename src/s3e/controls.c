@@ -72,6 +72,7 @@ typedef void (*set_color_fn)(void *node, const color3 *c);
 
 static const color3 WHITE = { 0xff, 0xff, 0xff };
 static const color3 BLUE = { 0xb4, 0xd9, 0xf0 };   /* the dialog's row labels */
+static const color3 GOLD = { 0xf4, 0xc4, 0x4a };   /* the port's credit */
 
 /* One dialog at a time. */
 #define MAX_NODES 64
@@ -152,15 +153,32 @@ static float glyph(const char *name, float sx, float sy, float h, float aspect, 
     return h * aspect;
 }
 
+/* A glyph's drawn width per height: round buttons 1; the START/SELECT and
+ * L/R pills (176 and 112 wide) are drawn at the round ones' scale (96). */
+static float aspect_of(const char *g)
+{
+    if (!strcmp(g, "start") || !strcmp(g, "select"))
+        return 176.0f / 96.0f;
+    if (!strcmp(g, "l") || !strcmp(g, "r"))
+        return 112.0f / 96.0f;
+    return 1.0f;
+}
+
+#define GLYPH_H 34.0f
+
+/* Glyphs from x; returns where they end. */
+static float glyphs_at(float x, float y, const char *const *glyphs)
+{
+    int i;
+    for (i = 0; glyphs[i]; i++)
+        x += glyph(glyphs[i], x, y, GLYPH_H, aspect_of(glyphs[i]), 1) + 6.0f;
+    return x;
+}
+
 /* A row: glyphs from x, then the action at the column's label_x. */
 static void row(float x, float label_x, float y, const char *const *glyphs, const char *action)
 {
-    const float h = 34.0f;
-    int i;
-    for (i = 0; glyphs[i]; i++) {
-        int pill = !strcmp(glyphs[i], "start") || !strcmp(glyphs[i], "select");
-        x += glyph(glyphs[i], x, y, h, pill ? 176.0f / 72.0f : 1.0f, 1) + 6.0f;
-    }
+    glyphs_at(x, y, glyphs);
     label(action, 70.0f, &BLUE, 0.0f, label_x, y, 1);
 }
 
@@ -173,28 +191,39 @@ static void build_page(void)
     static const char *const start[] = { "start", NULL };
     static const char *const resume[] = { "cross", "circle", "start", NULL };
     static const char *const select[] = { "select", NULL };
+    static const char *const cross[] = { "cross", NULL };
+    static const char *const circle[] = { "circle", NULL };
+    static const char *const tabs[] = { "l", "r", NULL };
     void *title = *(void **)((uint8_t *)s_dlg.dialog + DLG_TITLE);
-    float ty = 128.0f;
+    float ty = 128.0f, x;
 
     if (title) {   /* where the dialog put "Options" */
         const float *p = (const float *)((uint8_t *)title + NODE_POS_X);
         ty = 544.0f - (s_dlg.cy + (p[1] - s_dlg.cy) * s_dlg.k);
     }
     label("Controls", 100.0f, &WHITE, 0.5f, 480.0f, ty, 1);
-    /* two columns: what the buttons do in a run, and in the pause menu */
-    label("In a run", 70.0f, &WHITE, 0.0f, 90.0f, 166.0f, 1);
-    label("Paused", 70.0f, &WHITE, 0.0f, 500.0f, 166.0f, 1);
-    row(90.0f, 214.0f, 202.0f, jump, "Jump");
-    row(90.0f, 214.0f, 238.0f, slide, "Slide");
-    row(90.0f, 214.0f, 274.0f, square, "Gadget");
-    row(90.0f, 214.0f, 310.0f, triangle, "Restart");
-    row(90.0f, 214.0f, 346.0f, start, "Pause");
-    row(500.0f, 712.0f, 202.0f, resume, "Resume");
-    row(500.0f, 712.0f, 238.0f, triangle, "Restart");
-    row(500.0f, 712.0f, 274.0f, select, "Leave level");
-    label("Ported to PS Vita by franciscoclou", 56.0f, &WHITE, 1.0f, 880.0f, 346.0f, 1);
-    label("Menus: the D-pad moves, Cross chooses, Circle goes back,", 52.0f, &BLUE, 0.5f, 480.0f, 386.0f, 1);
-    label("L and R switch tabs. The left stick works as the D-pad; touch too.", 52.0f, &BLUE, 0.5f, 480.0f, 408.0f, 1);
+    /* two columns, what the buttons do in a run and in the pause menu;
+     * below them one line for the menus */
+    label("In a run", 70.0f, &WHITE, 0.0f, 110.0f, 170.0f, 1);
+    label("Paused", 70.0f, &WHITE, 0.0f, 520.0f, 170.0f, 1);
+    row(110.0f, 232.0f, 210.0f, jump, "Jump");
+    row(110.0f, 232.0f, 250.0f, slide, "Slide");
+    row(110.0f, 232.0f, 290.0f, square, "Gadget");
+    row(110.0f, 232.0f, 330.0f, triangle, "Restart");
+    row(110.0f, 232.0f, 370.0f, start, "Pause");
+    row(520.0f, 726.0f, 210.0f, resume, "Resume");
+    row(520.0f, 726.0f, 250.0f, triangle, "Restart");
+    row(520.0f, 726.0f, 290.0f, select, "Leave level");
+    label("by franciscoclou", 64.0f, &GOLD, 1.0f, 860.0f, 370.0f, 1);
+    /* menus: Cross chooses, Circle goes back, L/R switch tabs (the D-pad
+     * and the left stick move, as the run's column shows them) */
+    label("Menus", 70.0f, &WHITE, 0.0f, 110.0f, 414.0f, 1);
+    x = glyphs_at(232.0f, 414.0f, cross);
+    label("Choose", 64.0f, &BLUE, 0.0f, x + 4.0f, 414.0f, 1);
+    x = glyphs_at(x + 104.0f, 414.0f, circle);
+    label("Back", 64.0f, &BLUE, 0.0f, x + 4.0f, 414.0f, 1);
+    x = glyphs_at(x + 84.0f, 414.0f, tabs);
+    label("Tabs", 64.0f, &BLUE, 0.0f, x + 4.0f, 414.0f, 1);
 }
 
 static int is_back_menu(void *node);
