@@ -8,6 +8,9 @@
  *       over its "PLAY NOW!", as the link now goes to the Vita port of
  *       Shadow Fight 2 (menu.c).
  *
+ *   credits_eng.xml, credits_rus.xml  get "PORTED TO PS VITA BY
+ *       FRANCISCOCLOU" after their title.
+ *
  *   vecport_btn_*.png  the Vita button glyphs of the Options dialog's
  *       Controls page (controls.c, scripts/make_controls_icons.py). The
  *       port's own files: they exist only here, under any directory.
@@ -60,7 +63,34 @@ int vec_asset_wants(const char *name)
         return 0;
 #endif
     name = basename_of(name);
-    return !strcmp(name, "banner_1024.png") || !strcmp(name, "banner_2048.png");
+    return !strcmp(name, "banner_1024.png") || !strcmp(name, "banner_2048.png") ||
+           !strcmp(name, "credits_eng.xml") || !strcmp(name, "credits_rus.xml");
+}
+
+/* The port's line in the credits, first after the title, as the game's
+ * own entries: <SubCaption value="ROLE"> <str value="NAME"/>. */
+static const char CREDITS_PORT[] =
+    "\n\n<SubCaption value=\"PORTED TO PS VITA BY\">\n<str value=\"FRANCISCOCLOU\"/>\n</SubCaption>\n";
+
+static uint8_t *credits_with_port(const uint8_t *data, uint32_t size, uint32_t *out_size)
+{
+    static const char tag[] = "</Caption>";
+    const uint8_t *at = NULL;
+    uint8_t *out;
+    uint32_t i, cut, add = (uint32_t)sizeof(CREDITS_PORT) - 1;
+    for (i = 0; i + sizeof(tag) - 1 <= size; i++)
+        if (!memcmp(data + i, tag, sizeof(tag) - 1)) {
+            at = data + i;
+            break;
+        }
+    if (!at || !(out = malloc(size + add)))
+        return NULL;
+    cut = (uint32_t)(at - data) + (uint32_t)sizeof(tag) - 1;
+    memcpy(out, data, cut);
+    memcpy(out + cut, CREDITS_PORT, add);
+    memcpy(out + cut + add, data + cut, size - cut);
+    *out_size = size + add;
+    return out;
 }
 
 static uint8_t *decode_rgba(const uint8_t *data, uint32_t size, png_image *img)
@@ -120,7 +150,13 @@ done:
 
 uint8_t *vec_asset_patch(const char *name, const uint8_t *data, uint32_t size, uint32_t *out_size)
 {
-    uint8_t *out = compose_banner(data, size, out_size);
+    uint8_t *out;
+    if (!strncmp(basename_of(name), "credits_", 8)) {
+        out = credits_with_port(data, size, out_size);
+        LOGI("assets: %s %s", basename_of(name), out ? "with the port's credit" : "left as is (no caption)");
+        return out;
+    }
+    out = compose_banner(data, size, out_size);
     LOGI("assets: %s %s", basename_of(name), out ? "with the port's overlay" : "left as is (decode failed)");
     return out;
 }

@@ -192,6 +192,7 @@ static void build_page(void)
     row(500.0f, 712.0f, 202.0f, resume, "Resume");
     row(500.0f, 712.0f, 238.0f, triangle, "Restart");
     row(500.0f, 712.0f, 274.0f, select, "Leave level");
+    label("Ported to PS Vita by franciscoclou", 56.0f, &WHITE, 1.0f, 880.0f, 346.0f, 1);
     label("Menus: the D-pad moves, Cross chooses, Circle goes back,", 52.0f, &BLUE, 0.5f, 480.0f, 386.0f, 1);
     label("L and R switch tabs. The left stick works as the D-pad; touch too.", 52.0f, &BLUE, 0.5f, 480.0f, 408.0f, 1);
 }
