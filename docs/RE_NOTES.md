@@ -621,6 +621,28 @@ button's selector too, registered by 0x4a0ad4bc) when `[0x6b]+0x128` is
 set; greyed out in the Story 1-1 tutorial. A level's fail screen is the
 pause layer (logs "pauseButton").
 
+### Pause menu and tutorial prompts (controls.c)
+
+- `PauseLayer` (primary vtable 0x4a3f6a48, typeinfo 0x4a3f6c84; also the
+  fail screen) is built by init **0x4a0a012c** (slot 0x4a3f6ba4) on the
+  first pause of a level, at 0,0 with scale 1. Buttons (y 490): menu
+  `exitPauseButton` 80, sound/music toggles, `reloadButton` 797,
+  `playButton` 878. The port adds a glyph above menu/restart/play.
+- Tutorial prompts: SceneMobile virtual **0x4a0ae794** (slot 0x4a3f7c58)
+  builds a node +0x148 holding the label +0x14c (`help_*_txt` + `help_*1`
+  from `localization_all.xml` in common_xml.dz; console variants
+  `help_*_constxt` "Move the Analog stick ...", unused here) and a sliding
+  hand +0x150/+0x154. Direction = `**(int **)(event + 0x1ac)`: 0 up,
+  1 down, 2 left, 3 right. The port puts the matching button glyph left
+  of the label, as its child.
+- CCNode vtable: getContentSize +0x68 (const CCSize &), between
+  setContentSize and setVisible.
+- `.dz` (DTRZ): "DTRZ", u16 files, u16 dirs (the first, empty, not
+  stored), u8 version, NUL-separated file names, then per file u16 dir +
+  u16 chunks + 0xffff; then u16 archive files, u16 chunks, and per chunk
+  u32 offset, u32 len, u32 len, u16 flags (0x200 LZMA-alone), u16 file.
+  The LZMA streams carry trailing bytes: decode until the declared size.
+
 ## Options dialog
 
 `OptionDialog` (vtable 0x4a3f67e0; slot 1 0x4a095cf0 destructor, slot 2

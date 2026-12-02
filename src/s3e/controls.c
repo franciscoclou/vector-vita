@@ -427,8 +427,97 @@ static int options_init(void *self)
     return r;
 }
 
+/* --- the pause menu's button hints -----------------------------------------
+ * PauseLayer (vtable 0x4a3f6a48, also the fail screen) is built by init
+ * 0x4a0a012c (slot 0x4a3f6ba4) when the run first pauses; the layer sits
+ * at 0,0, scale 1, so screen pixels place. After it, a glyph
+ * goes above each of its buttons the Vita's buttons press (input.c): the
+ * menu button Select, restart Triangle, play Cross. As the layer's
+ * children they show and hide with it. */
+#define PAUSE_INIT       0x4a0a012c
+#define PAUSE_INIT_SLOT  0x4a3f6ba4
+
+static void pause_glyph(void *layer, const char *name, float sx)
+{
+    char file[64];
+    const float h = 26.0f, sy = 452.0f;   /* above the buttons (centres at y 490) */
+    void *sp;
+    point p;
+    snprintf(file, sizeof(file), "vecport_btn_%s.png", name);
+    if (!(sp = ((sprite_fn)G(SPRITE_FILE))(file)))
+        return;
+    anchor(sp, 0.5f, 0.5f);
+    p.x = sx;
+    p.y = 544.0f - sy;
+    ((set_point_fn)VT(sp, NODE_SET_POSITION))(sp, &p);
+    ((set_float_fn)VT(sp, NODE_SET_SCALE))(sp, h / 96.0f);
+    ((add_child_fn)VT(layer, NODE_ADD_CHILD))(layer, sp, 10);
+}
+
+static int pause_init(void *self)
+{
+    int r = ((init_fn)G(PAUSE_INIT))(self);
+    pause_glyph(self, "select", 80.0f);
+    pause_glyph(self, "triangle", 797.0f);
+    pause_glyph(self, "cross", 878.0f);
+    return r;
+}
+
+/* --- the tutorial's prompts --------------------------------------------------
+ * SceneMobile's virtual 0x4a0ae794 (slot 0x4a3f7c58) shows "Swipe Up:
+ * Jump" and the like: a label (+0x14c, help_*_txt + help_*1 from
+ * localization_all.xml) and a sliding hand, in a node (+0x148). The
+ * direction is the event's +0x1ac -> int: 0 up, 1 down, 2 left, 3 right.
+ * After it, the button that does the same goes left of the label, as its
+ * child: Cross for up (jump), Circle for down (slide), the D-pad for the
+ * sides. Any language, as the glyph is not text. */
+#define HELP_SHOW        0x4a0ae794
+#define HELP_SHOW_SLOT   0x4a3f7c58
+#define SCENE_HELP_LABEL 0x14c
+#define NODE_CONTENT_SIZE 0x68   /* CCNode::getContentSize, const CCSize & */
+
+typedef void (*help_fn)(void *self, void *event);
+
+static void help_show(void *self, void *event)
+{
+    static const char *const glyphs[] = { "cross", "circle", "dpad_left", "dpad_right" };
+    void *label, *sp;
+    const float *size;
+    int dir;
+    char file[64];
+    point p;
+
+    ((help_fn)G(HELP_SHOW))(self, event);
+    label = *(void **)((uint8_t *)self + SCENE_HELP_LABEL);
+    dir = event ? **(int **)((uint8_t *)event + 0x1ac) : -1;
+    if (!label || dir < 0 || dir > 3)
+        return;
+    size = ((const float *(*)(void *))VT(label, NODE_CONTENT_SIZE))(label);
+    snprintf(file, sizeof(file), "vecport_btn_%s.png", glyphs[dir]);
+    if (!size || !(sp = ((sprite_fn)G(SPRITE_FILE))(file)))
+        return;
+    anchor(sp, 1.0f, 0.5f);
+    p.x = -size[1] * 0.12f;
+    p.y = size[1] * 0.5f;
+    ((set_point_fn)VT(sp, NODE_SET_POSITION))(sp, &p);
+    ((set_float_fn)VT(sp, NODE_SET_SCALE))(sp, size[1] * 0.5f / 96.0f);
+    ((add_child_fn)VT(label, NODE_ADD_CHILD))(label, sp, 1);
+}
+
 void vec_controls_install(void)
 {
+    void **hslot = (void **)G(HELP_SHOW_SLOT);
+    if (*hslot == G(HELP_SHOW))
+        *hslot = (void *)help_show;
+    else
+        LOGW("controls: SceneMobile help slot holds %p, not %p; left alone", *hslot, G(HELP_SHOW));
+
+    void **pslot = (void **)G(PAUSE_INIT_SLOT);
+    if (*pslot == G(PAUSE_INIT))
+        *pslot = (void *)pause_init;
+    else
+        LOGW("controls: PauseLayer init slot holds %p, not %p; left alone", *pslot, G(PAUSE_INIT));
+
     void **slot = (void **)G(OPTIONS_INIT_SLOT);
     if (*slot != G(OPTIONS_INIT)) {
         LOGW("controls: OptionDialog init slot holds %p, not %p; left alone", *slot, G(OPTIONS_INIT));
