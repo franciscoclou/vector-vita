@@ -105,31 +105,86 @@ enum { KEY_LEFT = 9, KEY_UP = 10, KEY_RIGHT = 11, KEY_DOWN = 12 };
 #define SCENE_KEY_CLICKED        0x4a1486ec
 #define SCENE_MOBILE_KEY_CLICKED 0x4a0ae78c
 
-/* Is a gameplay layer among the keypad delegates? The keyboard callback
+/* Where the game is, from its keypad delegates. The keyboard callback
  * hands keys to CCDirector (0x4a1a2fa0) -> vtable+0x44 (keypad
- * dispatcher, 0x4a1cc58c), which walks dispatcher+0x14 (CCArray) ->
- * +0x14 (ccArray: num, max, arr) -> handler+0x14 (the delegate) and calls
- * delegate vtable+0xc for every other key. */
-static int in_run(void)
+ * dispatcher, 0x4a1cc58c), which walks dispatcher+0x14 (CCArray) -> +0x14
+ * (ccArray: num, max, arr) -> handler+0x14 (the delegate) and calls
+ * delegate vtable+0xc for every other key.
+ * - In a run, the delegate is the gameplay layer's CCKeypadDelegate base
+ *   (layer + 0xec): its keyClicked is Scene's or SceneMobile's thunk.
+ * - While the run is paused, the gameplay layer is no longer a delegate:
+ *   the pause layer is, its CCKeypadDelegate vtable at 0x4a3f6c5c
+ *   (keyClicked 0x4a09ce44, a menu handler that moves a selection on
+ *   keys 9-12). Its SceneMobile+0x1a8 pointer is set even when hidden,
+ *   so it says nothing on its own. The main menu's delegate is another
+ *   class (vtable 0x4a3f6ec4).
+ * - The pause menu's menu button asks "QUIT / Back to menu?" in a message
+ *   box (keypad vtable 0x4a3f59a8, keyClicked 0x4a07fc38 -> 0x4a07fa84,
+ *   which also moves a selection). That class makes other message boxes
+ *   too, so it counts as the quit confirm only when the last press found
+ *   the pause menu (or this box). */
+#define SCENE_KEY_CLICKED        0x4a1486ec
+#define SCENE_MOBILE_KEY_CLICKED 0x4a0ae78c
+#define PAUSE_KEYPAD_VTABLE      0x4a3f6c5c
+#define MSGBOX_KEYPAD_VTABLE     0x4a3f59a8
+enum { ELSEWHERE, IN_RUN, PAUSED, QUIT };
+static int run_state(void)
 {
     void *dir, *disp;
     uint8_t *array;
     uint32_t *ca, i;
+    int state = ELSEWHERE;
+    static int last;
 
     if (!s_key_cb[0].fn)   /* the game has not set up its input yet */
-        return 0;
+        return ELSEWHERE;
     dir = ((void *(*)(void))G(0x4a1a2fa0))();
     disp = dir ? ((void *(*)(void *))VT(dir, 0x44))(dir) : NULL;
     if (!disp || !(array = *(uint8_t **)((uint8_t *)disp + 0x14)) || !(ca = *(uint32_t **)(array + 0x14)))
-        return 0;
+        return ELSEWHERE;
     for (i = 0; i < ca[0]; i++) {
         uint8_t *handler = ((uint8_t **)(uintptr_t)ca[2])[i];
-        void *delegate = handler ? *(void **)(handler + 0x14) : NULL;
-        void *fn = delegate ? VT(delegate, 0xc) : NULL;
+        uint8_t *delegate = handler ? *(uint8_t **)(handler + 0x14) : NULL;
+        void *fn;
+        if (!delegate)
+            continue;
+        if (*(void **)delegate == G(PAUSE_KEYPAD_VTABLE))
+            return last = PAUSED;
+        if (*(void **)delegate == G(MSGBOX_KEYPAD_VTABLE) && (last == PAUSED || last == QUIT))
+            return last = QUIT;
+        fn = VT(delegate, 0xc);
         if (fn == G(SCENE_KEY_CLICKED) || fn == G(SCENE_MOBILE_KEY_CLICKED))
-            return 1;
+            state = IN_RUN;
     }
-    return 0;
+    return last = state;
+}
+
+/* --- taps on the run's own buttons -------------------------------------
+ * Pause, restart and the pause menu's buttons are pressed as a finger
+ * would press them: a touch down for one poll, then up. The run's HUD
+ * and pause menu sit at fixed places on the 960x544 screen. */
+static struct { int x, y, state; } s_tap;   /* state: 1 down next poll, 2 down, 0 none */
+#define TAP_ID 0x7ffe                        /* a platform id no real finger has */
+
+static void tap(int x, int y)
+{
+    if (s_tap.state)
+        return;
+    s_tap.x = x;
+    s_tap.y = y;
+    s_tap.state = 1;
+}
+
+static void tap_poll(vec_input *in)
+{
+    if (s_tap.state == 1 && in->touch_count < VEC_MAX_TOUCH) {
+        in->touch[in->touch_count].id = TAP_ID;
+        in->touch[in->touch_count].x = s_tap.x;
+        in->touch[in->touch_count].y = s_tap.y;
+        in->touch_count++;
+        s_tap.state = 2;
+    } else if (s_tap.state == 2)
+        s_tap.state = 0;   /* not in the list this poll: released */
 }
 
 static void send_key(int32_t key, int pressed)
@@ -143,35 +198,64 @@ static void send_key(int32_t key, int pressed)
 #define STICK_ON  80   /* push past this to press, back under STICK_OFF to release */
 #define STICK_OFF 40
 
+/* Each slot: the buttons (or stick direction) that hold it down, and what
+ * it does in a run, in the pause menu and in its quit confirm: a key (held
+ * as long as the button) or a tap. The Options dialog's Controls page (controls.c) shows
+ * this table; keep the two in step. */
+enum { STICK_L = 1, STICK_U, STICK_R, STICK_D };
+enum { NONE, KEY, TAP };
+typedef struct { int kind, a, b; } action;   /* KEY: a = s3eKey; TAP: a, b = x, y */
+static const struct { uint32_t buttons; int stick; action run, pause, quit; } s_map[] = {
+    { VEC_BTN_LEFT, STICK_L, { KEY, KEY_LEFT, 0 }, { NONE, 0, 0 }, { NONE, 0, 0 } },
+    { VEC_BTN_UP, STICK_U, { KEY, KEY_UP, 0 }, { NONE, 0, 0 }, { NONE, 0, 0 } },
+    { VEC_BTN_RIGHT, STICK_R, { KEY, KEY_RIGHT, 0 }, { NONE, 0, 0 }, { NONE, 0, 0 } },
+    { VEC_BTN_DOWN, STICK_D, { KEY, KEY_DOWN, 0 }, { NONE, 0, 0 }, { NONE, 0, 0 } },
+    /* jump / resume / Ok */
+    { VEC_BTN_CROSS, 0, { KEY, KEY_UP, 0 }, { TAP, 878, 490 }, { TAP, 363, 387 } },
+    /* slide / resume / Cancel */
+    { VEC_BTN_CIRCLE, 0, { KEY, KEY_DOWN, 0 }, { TAP, 878, 490 }, { TAP, 597, 387 } },
+    /* restart: the HUD's restart button, or the pause menu's */
+    { VEC_BTN_TRIANGLE, 0, { TAP, 760, 45 }, { TAP, 797, 490 }, { NONE, 0, 0 } },
+    /* pause / resume / Cancel */
+    { VEC_BTN_START, 0, { TAP, 853, 45 }, { TAP, 878, 490 }, { TAP, 597, 387 } },
+    /* leave the level: the pause menu's menu button, which asks first */
+    { VEC_BTN_SELECT, 0, { NONE, 0, 0 }, { TAP, 80, 490 }, { NONE, 0, 0 } },
+};
+#define NMAP (int)(sizeof(s_map) / sizeof(s_map[0]))
+
 static void poll_buttons(const vec_input *in)
 {
-    static int held[4];   /* left, up, right, down: pressed last poll */
-    static int stick[4];
-    int want[4], i;
-    int run;
+    static int held[NMAP];       /* down last poll */
+    static int32_t sent[NMAP];   /* the key a slot holds down, 0 if none */
+    static int stick[5];
+    int want[NMAP], i, fresh = 0, state = ELSEWHERE;
 
-    stick[0] = in->lx < -(stick[0] ? STICK_OFF : STICK_ON);
-    stick[2] = in->lx > (stick[2] ? STICK_OFF : STICK_ON);
-    stick[1] = in->ly < -(stick[1] ? STICK_OFF : STICK_ON);
-    stick[3] = in->ly > (stick[3] ? STICK_OFF : STICK_ON);
-    want[0] = (in->buttons & VEC_BTN_LEFT) || stick[0];
-    want[1] = (in->buttons & (VEC_BTN_UP | VEC_BTN_CROSS)) || stick[1];
-    want[2] = (in->buttons & VEC_BTN_RIGHT) || stick[2];
-    want[3] = (in->buttons & (VEC_BTN_DOWN | VEC_BTN_CIRCLE)) || stick[3];
-
+    stick[STICK_L] = in->lx < -(stick[STICK_L] ? STICK_OFF : STICK_ON);
+    stick[STICK_R] = in->lx > (stick[STICK_R] ? STICK_OFF : STICK_ON);
+    stick[STICK_U] = in->ly < -(stick[STICK_U] ? STICK_OFF : STICK_ON);
+    stick[STICK_D] = in->ly > (stick[STICK_D] ? STICK_OFF : STICK_ON);
+    for (i = 0; i < NMAP; i++) {
+        want[i] = (in->buttons & s_map[i].buttons) || (s_map[i].stick && stick[s_map[i].stick]);
+        fresh |= want[i] && !held[i];
+    }
     /* Only look for a run when something is newly pressed. */
-    run = 0;
-    for (i = 0; i < 4; i++)
-        if (want[i] && !held[i])
-            run = 1;
-    if (run)
-        run = in_run();
-    for (i = 0; i < 4; i++) {
-        if (want[i] && !held[i] && run)
-            send_key(KEY_LEFT + i, 1);
-        else if (!want[i] && held[i] == 2)
-            send_key(KEY_LEFT + i, 0);
-        held[i] = want[i] ? (held[i] ? held[i] : (run ? 2 : 1)) : 0;
+    if (fresh)
+        state = run_state();
+    for (i = 0; i < NMAP; i++) {
+        if (want[i] && !held[i] && state != ELSEWHERE) {
+            const action *a = state == QUIT ? &s_map[i].quit : state == PAUSED ? &s_map[i].pause : &s_map[i].run;
+            if (a->kind == KEY) {
+                send_key(a->a, 1);
+                sent[i] = a->a;
+            } else if (a->kind == TAP) {
+                LOGV("button %d: tap %d,%d%s", i, a->a, a->b, state == QUIT ? " (quit?)" : state == PAUSED ? " (paused)" : "");
+                tap(a->a, a->b);
+            }
+        } else if (!want[i] && sent[i]) {
+            send_key(sent[i], 0);
+            sent[i] = 0;
+        }
+        held[i] = want[i];
     }
 }
 
@@ -182,8 +266,31 @@ void vec_input_poll(void)
 
     memset(&in, 0, sizeof(in));
     vec_plat_input(&in);
+    tap_poll(&in);
     renumber(&in);
     poll_buttons(&in);
+
+    /* Touches the Options dialog's Controls page swallows (controls.c):
+     * dropped from their start to their release. */
+    {
+        static uint32_t blocked;   /* by Android index */
+        int k;
+        for (i = 0; i < in.touch_count; i++) {
+            int id = in.touch[i].id;
+            if (id < 0 || id >= 32)
+                continue;
+            if (find_touch(&s_prev, id) < 0 && vec_controls_blocks_touch(in.touch[i].x, in.touch[i].y))
+                blocked |= 1u << id;
+        }
+        for (k = 0; k < 32; k++)
+            if ((blocked & (1u << k)) && find_touch(&in, k) < 0)
+                blocked &= ~(1u << k);   /* released */
+        for (i = 0; i < in.touch_count;)
+            if (in.touch[i].id >= 0 && in.touch[i].id < 32 && (blocked & (1u << in.touch[i].id)))
+                in.touch[i] = in.touch[--in.touch_count];
+            else
+                i++;
+    }
 
     /* touch releases */
     for (i = 0; i < s_prev.touch_count; i++) {

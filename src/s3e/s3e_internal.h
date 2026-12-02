@@ -91,6 +91,8 @@ uint8_t *vec_asset_patch(const char *name, const uint8_t *data, uint32_t size, u
 
 /* --- menu.c --- */
 void vec_menu_install(void);   /* after the image is loaded, before the entry */
+void vec_controls_install(void);   /* controls.c: the Options dialog's Controls page */
+int  vec_controls_blocks_touch(int x, int y);   /* controls.c: a touch the page swallows */
 int  vec_osexec_ext(uint32_t hash, void *table, uint32_t size);   /* 1 if provided */
 
 /* --- thread.c --- */

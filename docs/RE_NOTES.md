@@ -546,8 +546,50 @@ delegate's vtbl+0xc with the key. Delegates: dispatcher+0x14 (CCArray)
   ShopBasket, TrackScene, Select_trackScene): TrackScene 0x4a0d4dd0 maps
   keys to Android key codes (DPAD 0x13-0x16, BUTTON_A 0x60) for its
   vtbl+0x1c8 (0x4a0d5380: A/B press its buttons).
-- input.c sends arrow keys only while a gameplay keyClicked is among the
-  dispatcher's delegates.
+- Gameplay key handlers also take R 0x28 (restart), P 0x26 (pause), Z
+  0x30, and gamepad A/B/X 0x60/0x61/99 gated by `FUN_4a102ee8()`->vtbl+0x68
+  (the gamepad mode, off on touch builds).
+- **Pause.** While a run is paused the gameplay layer leaves the keypad
+  dispatcher; its only delegate is the pause layer (SceneMobile+0x1a8,
+  keypad base +0xec), whose CCKeypadDelegate vtable is **0x4a3f6c5c**
+  (keyClicked 0x4a09ce44: keys 4/8 activate, 9-12 move a selection via
+  vtbl+0x1c4). SceneMobile+0x1a8 is set even when the pause layer is
+  hidden, and its isVisible said 0 while paused, so neither tells pause.
+  Pause is disabled (HUD icon greyed) during tutorial prompts and while
+  the runner falls or dies.
+- **Quit confirm.** The pause menu's menu button (80,490) opens "QUIT /
+  Back to menu?", a message box whose keypad vtable is **0x4a3f59a8**
+  (keyClicked thunk 0x4a07fc38 -> 0x4a07fa84, same key scheme). The class
+  has several constructors (0x4a080150, 0x4a081000, 0x4a081180,
+  0x4a081304), so other message boxes share it. Ok at (363,387), Cancel at
+  (597,387); Cancel returns to the pause menu, Ok to the level select.
+- The main menu's keypad delegate is another class (vtable 0x4a3f6ec4,
+  keyClicked 0x4a0a2ec8).
+- Run screen spots (960x544): HUD restart (760,45), pause (853,45); pause
+  menu: menu (80,490), restart (797,490), resume (878,490).
+- input.c (`run_state`) looks at the delegates on each new button press:
+  a gameplay keyClicked = in a run (arrow keys, taps on the HUD), the
+  pause vtable = paused (taps on the pause menu), the message box right
+  after the pause menu = quit confirm. Anywhere else buttons do nothing.
+
+## Options dialog
+
+`OptionDialog` (vtable 0x4a3f67e0; slot 1 0x4a095cf0 destructor, slot 2
+0x4a095d98 deleting destructor; init 0x4a0967fc at slot 0x4a3f693c).
+Fields: +0x118 content layer, +0x12c/+0x130 design size (float 960x544),
++0x134 title label, +0x194 content scale (float; labels are scaled by
+1/scale), +0x198 std::string sprite-frame suffix ("backButton" + suffix +
+".png"). Rows are CCLabelTTF size 70 (titles 100) in the localization's
+font (0x4a06c290 -> 0x4a068d30 returns its name as a std::string), row
+labels coloured (0xb4,0xd9,0xf0). cocos2d-x 2.x entry points used:
+CCLabelTTF::create 0x4a1d57c8, CCSprite::create 0x4a2b4adc,
+createWithSpriteFrameName 0x4a2b4c5c, CCMenuItemSprite::create 0x4a1de714,
+CCMenu::create 0x4a1db7e0 (CCMenu vtable 0x4a4015d8, CCSpriteBatchNode
+0x4a403650), operator delete 0x4a34282c. CCNode vtable offsets: setScaleX
+0x28, setScale 0x38, setPosition 0x40, setAnchorPoint 0x58, setVisible
+0x6c, isVisible 0x70, addChild(child, z) 0xa8, CCLabelTTF setColor 0x188;
+fields: children 0xa8, position 0x2c, scaleX 0x20.
+controls.c wraps init and both destructors to add the Controls page.
 
 ## libs3e_android.so
 
