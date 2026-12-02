@@ -4,8 +4,8 @@
  * docs/RE_NOTES.md "Main menu buttons") builds the menu. patches.c keeps
  * the FOLLOW US label out of it; here init is wrapped to hide buttons:
  * Get Free (the scene keeps it at +0x15c), More Games (a child of the same
- * menu) and Facebook and Twitter (in the scene's button list, +0x130),
- * recognised by their handlers. Hiding a CCMenuItemSprite also hides its
+ * menu) and Facebook and Twitter (in the scene's button list, +0x130,
+ * which they leave), recognised by their handlers. Hiding a CCMenuItemSprite also hides its
  * images, which live in a shared sprite batch. And the
  * s3eOSExec extension handles links: the cross-promotion banner (Shadow
  * Fight 2 on Google Play; assets.c draws the Vita port over it) opens
@@ -74,11 +74,21 @@ static int mainscene_init(void *self)
             }
         }
     }
-    for (; it && it < end; it++)
-        if (*it && (has_handler(*it, FACEBOOK_HANDLER) || has_handler(*it, TWITTER_HANDLER))) {
-            hide(*it);
-            hidden++;
-        }
+    /* Facebook and Twitter also leave the list: the gamepad handler
+     * (menupad.c) walks it, and unselecting a hidden CCMenuItemSprite
+     * shows its image again. The list's other user (0x4a076bbc) only
+     * enables and disables its buttons. */
+    {
+        void **out = it;
+        for (; it && it < end; it++)
+            if (*it && (has_handler(*it, FACEBOOK_HANDLER) || has_handler(*it, TWITTER_HANDLER))) {
+                hide(*it);
+                hidden++;
+            } else
+                *out++ = *it;
+        if (out)
+            *(void ***)((uint8_t *)self + MAINSCENE_BUTTONS + 4) = out;
+    }
     LOGI("menu: built, %d of 4 buttons hidden (Get Free, More Games, Facebook, Twitter)", hidden);
     return r;
 }
