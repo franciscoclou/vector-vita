@@ -166,20 +166,22 @@ static float aspect_of(const char *g)
 
 #define GLYPH_H 34.0f
 
-/* Glyphs from x; returns where they end. */
-static float glyphs_at(float x, float y, const char *const *glyphs)
+/* A row: its glyphs right-aligned to the column's axis, the action just
+ * after it, so every label is as near its buttons and the labels share
+ * one left edge. */
+#define GLYPH_GAP  6.0f
+#define LABEL_GAP 14.0f
+
+static void row(float axis, float y, const char *const *glyphs, const char *action)
 {
+    float w = 0.0f, x;
     int i;
     for (i = 0; glyphs[i]; i++)
-        x += glyph(glyphs[i], x, y, GLYPH_H, aspect_of(glyphs[i]), 1) + 6.0f;
-    return x;
-}
-
-/* A row: glyphs from x, then the action at the column's label_x. */
-static void row(float x, float label_x, float y, const char *const *glyphs, const char *action)
-{
-    glyphs_at(x, y, glyphs);
-    label(action, 70.0f, &BLUE, 0.0f, label_x, y, 1);
+        w += GLYPH_H * aspect_of(glyphs[i]) + (i ? GLYPH_GAP : 0.0f);
+    x = axis - w;
+    for (i = 0; glyphs[i]; i++)
+        x += glyph(glyphs[i], x, y, GLYPH_H, aspect_of(glyphs[i]), 1) + GLYPH_GAP;
+    label(action, 70.0f, &BLUE, 0.0f, axis + LABEL_GAP, y, 1);
 }
 
 static void build_page(void)
@@ -191,39 +193,43 @@ static void build_page(void)
     static const char *const start[] = { "start", NULL };
     static const char *const resume[] = { "cross", "circle", "start", NULL };
     static const char *const select[] = { "select", NULL };
+    static const char *const move[] = { "dpad_left", "dpad_right", NULL };
     static const char *const cross[] = { "cross", NULL };
     static const char *const circle[] = { "circle", NULL };
     static const char *const tabs[] = { "l", "r", NULL };
+    /* three columns of equal rank, centred: header x, glyph axis */
+    static const float run_x = 78.0f, run_axis = 152.0f;
+    static const float pause_x = 330.0f, pause_axis = 472.0f;
+    static const float menu_x = 693.0f, menu_axis = 778.0f;
+    static const float hy = 178.0f, r0 = 224.0f, pitch = 42.0f;
     void *title = *(void **)((uint8_t *)s_dlg.dialog + DLG_TITLE);
-    float ty = 128.0f, x;
+    float ty = 128.0f;
 
     if (title) {   /* where the dialog put "Options" */
         const float *p = (const float *)((uint8_t *)title + NODE_POS_X);
         ty = 544.0f - (s_dlg.cy + (p[1] - s_dlg.cy) * s_dlg.k);
     }
     label("Controls", 100.0f, &WHITE, 0.5f, 480.0f, ty, 1);
-    /* two columns, what the buttons do in a run and in the pause menu;
-     * below them one line for the menus */
-    label("In a run", 70.0f, &WHITE, 0.0f, 110.0f, 170.0f, 1);
-    label("Paused", 70.0f, &WHITE, 0.0f, 520.0f, 170.0f, 1);
-    row(110.0f, 232.0f, 210.0f, jump, "Jump");
-    row(110.0f, 232.0f, 250.0f, slide, "Slide");
-    row(110.0f, 232.0f, 290.0f, square, "Gadget");
-    row(110.0f, 232.0f, 330.0f, triangle, "Restart");
-    row(110.0f, 232.0f, 370.0f, start, "Pause");
-    row(520.0f, 726.0f, 210.0f, resume, "Resume");
-    row(520.0f, 726.0f, 250.0f, triangle, "Restart");
-    row(520.0f, 726.0f, 290.0f, select, "Leave level");
-    label("by franciscoclou", 64.0f, &GOLD, 1.0f, 860.0f, 370.0f, 1);
-    /* menus: Cross chooses, Circle goes back, L/R switch tabs (the D-pad
-     * and the left stick move, as the run's column shows them) */
-    label("Menus", 70.0f, &WHITE, 0.0f, 110.0f, 414.0f, 1);
-    x = glyphs_at(232.0f, 414.0f, cross);
-    label("Choose", 64.0f, &BLUE, 0.0f, x + 4.0f, 414.0f, 1);
-    x = glyphs_at(x + 104.0f, 414.0f, circle);
-    label("Back", 64.0f, &BLUE, 0.0f, x + 4.0f, 414.0f, 1);
-    x = glyphs_at(x + 84.0f, 414.0f, tabs);
-    label("Tabs", 64.0f, &BLUE, 0.0f, x + 4.0f, 414.0f, 1);
+    label("by franciscoclou", 56.0f, &GOLD, 1.0f, 882.0f, ty + 4.0f, 1);   /* a byline */
+
+    label("In a run", 78.0f, &WHITE, 0.0f, run_x, hy, 1);
+    row(run_axis, r0, jump, "Jump");
+    row(run_axis, r0 + pitch, slide, "Slide");
+    row(run_axis, r0 + 2 * pitch, square, "Gadget");
+    row(run_axis, r0 + 3 * pitch, triangle, "Restart");
+    row(run_axis, r0 + 4 * pitch, start, "Pause");
+
+    label("Paused", 78.0f, &WHITE, 0.0f, pause_x, hy, 1);
+    row(pause_axis, r0, resume, "Resume");
+    row(pause_axis, r0 + pitch, triangle, "Restart");
+    row(pause_axis, r0 + 2 * pitch, select, "Leave level");
+
+    /* the D-pad and the left stick move; up/down are in the run's column */
+    label("Menus", 78.0f, &WHITE, 0.0f, menu_x, hy, 1);
+    row(menu_axis, r0, move, "Move");
+    row(menu_axis, r0 + pitch, cross, "Choose");
+    row(menu_axis, r0 + 2 * pitch, circle, "Back");
+    row(menu_axis, r0 + 3 * pitch, tabs, "Tabs");
 }
 
 static int is_back_menu(void *node);
