@@ -85,6 +85,7 @@ void vec_compress_frame(void);   /* compress.c: queue the LZMA cache's new strea
 
 /* --- assets.c --- */
 int vec_asset_wants(const char *name);   /* a game file the port changes */
+const uint8_t *vec_asset_own(const char *name, uint32_t *size);   /* a file only the port has */
 /* The changed file (malloc'd), or NULL to keep the original. */
 uint8_t *vec_asset_patch(const char *name, const uint8_t *data, uint32_t size, uint32_t *out_size);
 

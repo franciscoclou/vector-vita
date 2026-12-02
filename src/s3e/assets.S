@@ -11,5 +11,15 @@ vec_asset_\name\()_end:
     .endm
 
     asset banner_overlay, "assets/banner_overlay.png"
+    asset btn_cross, "assets/controls/vecport_btn_cross.png"
+    asset btn_circle, "assets/controls/vecport_btn_circle.png"
+    asset btn_triangle, "assets/controls/vecport_btn_triangle.png"
+    asset btn_square, "assets/controls/vecport_btn_square.png"
+    asset btn_dpad_up, "assets/controls/vecport_btn_dpad_up.png"
+    asset btn_dpad_down, "assets/controls/vecport_btn_dpad_down.png"
+    asset btn_dpad_left, "assets/controls/vecport_btn_dpad_left.png"
+    asset btn_dpad_right, "assets/controls/vecport_btn_dpad_right.png"
+    asset btn_start, "assets/controls/vecport_btn_start.png"
+    asset btn_select, "assets/controls/vecport_btn_select.png"
 
     .section .note.GNU-stack, "", %progbits

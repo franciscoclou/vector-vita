@@ -766,6 +766,13 @@ static void hold_whole(vec_file *f);
 static vec_file *vec_s3eFileOpen(const char *name, const char *mode)
 {
     vec_file *f = NULL;
+    uint32_t own_size;
+    const uint8_t *own = mode && !is_writable_mode(mode) ? vec_asset_own(name, &own_size) : NULL;
+    /* The port's own files (assets.c), from memory. */
+    if (own && (f = vec_s3eFileOpenFromMemory((void *)own, own_size)))
+        f->name = strdup(name);
+    if (f)
+        return f;
     /* Game images the port changes (assets.c): read the original whole,
      * hand it over, and serve what comes back from memory. */
     if (name && mode && !is_writable_mode(mode) && vec_asset_wants(name)) {
@@ -1334,8 +1341,12 @@ static int32_t vec_s3eFileCheckExists(const char *name)
     char path[512];
     struct stat st;
 
+    uint32_t own_size;
+
     if (!name)
         return 0;
+    if (vec_asset_own(name, &own_size))
+        return 1;
     resolve(name, path, sizeof(path), 0);
     if (cstat(path, &st) == 0)
         return 1;
@@ -1365,9 +1376,12 @@ static int64_t vec_s3eFileGetFileInt(const char *name, int32_t prop)
 {
     char path[512];
     struct stat st;
+    uint32_t own_size;
 
     if (!name)
         return -1;
+    if (vec_asset_own(name, &own_size))   /* the port's own file */
+        return prop == 1 ? 1 : prop == 4 ? (int64_t)own_size : prop == 0 || prop == 2 ? 0 : -1;
     /* A file inside an archive exists only in the user filesystems
      * (Derbh), which answer first, as they do for opens. In SF2 the game
      * otherwise sized every archive member at nothing. */

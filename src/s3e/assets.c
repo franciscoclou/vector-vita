@@ -7,6 +7,10 @@
  *       (scripts/make_banner_overlay.py: "NOW ON PS VITA!") is blended
  *       over its "PLAY NOW!", as the link now goes to the Vita port of
  *       Shadow Fight 2 (menu.c).
+ *
+ *   vecport_btn_*.png  the Vita button glyphs of the Options dialog's
+ *       Controls page (controls.c, scripts/make_controls_icons.py). The
+ *       port's own files: they exist only here, under any directory.
  */
 #include "s3e/s3e_internal.h"
 
@@ -16,10 +20,37 @@
 
 extern const uint8_t vec_asset_banner_overlay[], vec_asset_banner_overlay_end[];
 
+#define GLYPH(n) extern const uint8_t vec_asset_btn_##n[], vec_asset_btn_##n##_end[];
+GLYPH(cross) GLYPH(circle) GLYPH(triangle) GLYPH(square) GLYPH(dpad_up) GLYPH(dpad_down)
+GLYPH(dpad_left) GLYPH(dpad_right) GLYPH(start) GLYPH(select)
+#undef GLYPH
+#define GLYPH(n) { "vecport_btn_" #n ".png", vec_asset_btn_##n, vec_asset_btn_##n##_end },
+static const struct { const char *name; const uint8_t *data, *end; } s_own[] = {
+    GLYPH(cross) GLYPH(circle) GLYPH(triangle) GLYPH(square) GLYPH(dpad_up) GLYPH(dpad_down)
+    GLYPH(dpad_left) GLYPH(dpad_right) GLYPH(start) GLYPH(select)
+};
+#undef GLYPH
+
 static const char *basename_of(const char *name)
 {
     const char *b = strrchr(name, '/');
     return b ? b + 1 : name;
+}
+
+const uint8_t *vec_asset_own(const char *name, uint32_t *size)
+{
+    unsigned i;
+    const char *b;
+    if (!name)
+        return NULL;
+    b = strrchr(name, '/');
+    b = b ? b + 1 : name;
+    for (i = 0; i < sizeof(s_own) / sizeof(s_own[0]); i++)
+        if (!strcmp(b, s_own[i].name)) {
+            *size = (uint32_t)(s_own[i].end - s_own[i].data);
+            return s_own[i].data;
+        }
+    return NULL;
 }
 
 int vec_asset_wants(const char *name)
