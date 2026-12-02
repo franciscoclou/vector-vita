@@ -135,7 +135,7 @@ static void *label(const char *text, float size, const color3 *c, float ax, floa
 }
 
 /* A button glyph, h pixels high on the screen; returns its width there. */
-static float glyph(const char *name, float sx, float sy, float h, float aspect)
+static float glyph(const char *name, float sx, float sy, float h, float aspect, int on_page)
 {
     char file[64];
     void *sp;
@@ -148,18 +148,18 @@ static float glyph(const char *name, float sx, float sy, float h, float aspect)
     place(sp, sx, sy);
     /* the glyphs are 96 px high */
     ((set_float_fn)VT(sp, NODE_SET_SCALE))(sp, h / 96.0f / s_dlg.k);
-    add(sp, 3, 1);
+    add(sp, 3, on_page);
     return h * aspect;
 }
 
 /* A row: glyphs from x, then the action at the column's label_x. */
 static void row(float x, float label_x, float y, const char *const *glyphs, const char *action)
 {
-    const float h = 40.0f;
+    const float h = 34.0f;
     int i;
     for (i = 0; glyphs[i]; i++) {
         int pill = !strcmp(glyphs[i], "start") || !strcmp(glyphs[i], "select");
-        x += glyph(glyphs[i], x, y, h, pill ? 176.0f / 72.0f : 1.0f) + 6.0f;
+        x += glyph(glyphs[i], x, y, h, pill ? 176.0f / 72.0f : 1.0f, 1) + 6.0f;
     }
     label(action, 70.0f, &BLUE, 0.0f, label_x, y, 1);
 }
@@ -169,6 +169,7 @@ static void build_page(void)
     static const char *const jump[] = { "cross", "dpad_up", NULL };
     static const char *const slide[] = { "circle", "dpad_down", NULL };
     static const char *const triangle[] = { "triangle", NULL };
+    static const char *const square[] = { "square", NULL };
     static const char *const start[] = { "start", NULL };
     static const char *const resume[] = { "cross", "circle", "start", NULL };
     static const char *const select[] = { "select", NULL };
@@ -181,16 +182,18 @@ static void build_page(void)
     }
     label("Controls", 100.0f, &WHITE, 0.5f, 480.0f, ty, 1);
     /* two columns: what the buttons do in a run, and in the pause menu */
-    label("In a run", 70.0f, &WHITE, 0.0f, 90.0f, 180.0f, 1);
-    label("Paused", 70.0f, &WHITE, 0.0f, 500.0f, 180.0f, 1);
-    row(90.0f, 214.0f, 230.0f, jump, "Jump");
-    row(90.0f, 214.0f, 282.0f, slide, "Slide");
-    row(90.0f, 214.0f, 334.0f, triangle, "Restart");
-    row(90.0f, 214.0f, 386.0f, start, "Pause");
-    row(500.0f, 712.0f, 230.0f, resume, "Resume");
-    row(500.0f, 712.0f, 282.0f, triangle, "Restart");
-    row(500.0f, 712.0f, 334.0f, select, "Leave level");
-    label("The left stick works as the D-pad; touch and swipes too.", 56.0f, &BLUE, 0.5f, 480.0f, 420.0f, 1);
+    label("In a run", 70.0f, &WHITE, 0.0f, 90.0f, 166.0f, 1);
+    label("Paused", 70.0f, &WHITE, 0.0f, 500.0f, 166.0f, 1);
+    row(90.0f, 214.0f, 202.0f, jump, "Jump");
+    row(90.0f, 214.0f, 238.0f, slide, "Slide");
+    row(90.0f, 214.0f, 274.0f, square, "Gadget");
+    row(90.0f, 214.0f, 310.0f, triangle, "Restart");
+    row(90.0f, 214.0f, 346.0f, start, "Pause");
+    row(500.0f, 712.0f, 202.0f, resume, "Resume");
+    row(500.0f, 712.0f, 238.0f, triangle, "Restart");
+    row(500.0f, 712.0f, 274.0f, select, "Leave level");
+    label("Menus: the D-pad moves, Cross chooses, Circle goes back,", 52.0f, &BLUE, 0.5f, 480.0f, 386.0f, 1);
+    label("L and R switch tabs. The left stick works as the D-pad; touch too.", 52.0f, &BLUE, 0.5f, 480.0f, 408.0f, 1);
 }
 
 static int is_back_menu(void *node);
@@ -360,12 +363,34 @@ static void build(void *dialog)
     add(normal, 3, 0);
     add(pressed, 3, 0);
     add(menu, 3, 0);
+    /* Triangle opens and closes the page (menupad.c): its glyph by the word */
+    glyph("triangle", 676.0f, 490.0f, 32.0f, 1.0f, 0);
     s_dlg.label_controls = label("Controls", 70.0f, &WHITE, 1.0f, 838.0f, 490.0f, 0);
     s_dlg.label_options = label("Options", 70.0f, &WHITE, 1.0f, 838.0f, 490.0f, 0);
     if (s_dlg.label_options)
         set_visible(s_dlg.label_options, 0);
     LOGI("controls: page added to OptionDialog %p (%d nodes on the page, font %s)", dialog, s_dlg.npage,
          s_dlg.font);
+}
+
+/* The Vita's buttons in the dialog (menupad.c calls this for each key
+ * press while OptionDialog is up): Triangle opens and closes the page;
+ * while it shows, Circle closes it and nothing else reaches the dialog,
+ * whose arrows would move the hidden sliders and Cross change the
+ * language. 1 = the key is handled here. */
+int vec_controls_key(int toggle, int back)
+{
+    if (!s_dlg.dialog || !s_dlg.npage)
+        return 0;
+    if (toggle) {
+        show_page(!s_dlg.showing);
+        return 1;
+    }
+    if (!s_dlg.showing)
+        return 0;
+    if (back)
+        show_page(0);
+    return 1;
 }
 
 /* While the page shows, touches that start on the panel go nowhere: the

@@ -13,19 +13,20 @@
  * takes the lowest index not in use, so the first finger down is 0. The
  * Vita's own report ids keep counting up from finger to finger.
  *
- * Buttons, in a run only: the game has keyboard controls of its own (it
- * shipped on GameStick and OUYA). The gameplay layer's keyClicked (Scene
- * 0x4a148160, SceneMobile 0x4a0ae32c) turns s3eKeyLeft/Up/Right/Down into
- * the "Left"/"Up"/"Right"/"Down" events a swipe sends the player. So the
- * D-pad, the left stick, Cross (Up = jump) and Circle (Down = slide) send
- * those keys, but only while the gameplay layer is in cocos2d's keypad
- * dispatcher: the menus' own key handlers (TrackScene, Shop, ...) never
- * see them, as asked.
+ * Buttons: the game has keyboard/gamepad controls of its own (it shipped
+ * on GameStick and OUYA). In a run the gameplay layer's keyClicked (Scene
+ * 0x4a148160, SceneMobile 0x4a0ae32c) turns s3eKeyLeft/Up/Right/Down
+ * into the "Left"/"Up"/"Right"/"Down" events a swipe sends the player,
+ * and 0x60 into the gadget: the D-pad, the left stick, Cross (Up = jump),
+ * Circle (Down = slide) and Square send those keys. The run's other
+ * buttons and the pause menu's are tapped. In the menus the keys go
+ * through menupad.c, which knows which keys each screen takes.
  */
 #include "s3e/s3e_internal.h"
 #include "platform/platform.h"
 #include "s3e/game.h"
 
+#include <stdio.h>
 #include <string.h>
 
 typedef struct { int32_t button, pressed, x, y; } s3ePointerEvent;
@@ -98,8 +99,16 @@ static int find_touch(const vec_input *in, int id)
 
 typedef struct { int32_t key, pressed; } s3eKeyboardEvent;
 
-/* s3eKey codes the gameplay layer handles. */
-enum { KEY_LEFT = 9, KEY_UP = 10, KEY_RIGHT = 11, KEY_DOWN = 12 };
+/* s3eKey codes the game handles. The gameplay layer takes the arrows. The
+ * menus' keyClicked turn arrows into D-pad codes, Space (and Enter) into
+ * gamepad A, "1" and "2" into B/X/Y (it varies by screen) for their
+ * gamepad handler; the keyboard callback (0x4a1e1768) turns 0x7e into
+ * every delegate's keyBackClicked, Android's Back (docs/RE_NOTES.md
+ * "Controls" has the table). In a run SceneMobile's keyClicked fires the
+ * equipped gadget on 0x60 (0x4a0add38). */
+enum { KEY_A = 8, KEY_LEFT = 9, KEY_UP = 10, KEY_RIGHT = 11, KEY_DOWN = 12, KEY_1 = 14, KEY_2 = 15,
+       KEY_GADGET = 0x60, KEY_BACK = 0x7e,
+       KEY_TAB_L = VEC_KEY_TAB_L, KEY_TAB_R = VEC_KEY_TAB_R };   /* the port's own: menupad.c */
 
 /* keyClicked thunks in the keypad vtables of the gameplay layers. */
 #define SCENE_KEY_CLICKED        0x4a1486ec
@@ -127,24 +136,46 @@ enum { KEY_LEFT = 9, KEY_UP = 10, KEY_RIGHT = 11, KEY_DOWN = 12 };
 #define SCENE_MOBILE_KEY_CLICKED 0x4a0ae78c
 #define PAUSE_KEYPAD_VTABLE      0x4a3f6c5c
 #define MSGBOX_KEYPAD_VTABLE     0x4a3f59a8
-enum { ELSEWHERE, IN_RUN, PAUSED, QUIT };
-static int run_state(void)
+enum { ELSEWHERE, IN_RUN, PAUSED, QUIT };   /* also s_map's columns */
+/* cocos2d's keypad delegates (CCKeypadDelegate bases), in dispatch order:
+ * their count, *out the handler array (each handler's delegate at +0x14). */
+static uint32_t keypad_handlers(uint8_t ***out)
 {
     void *dir, *disp;
     uint8_t *array;
-    uint32_t *ca, i;
-    int state = ELSEWHERE;
-    static int last;
+    uint32_t *ca;
 
     if (!s_key_cb[0].fn)   /* the game has not set up its input yet */
-        return ELSEWHERE;
+        return 0;
     dir = ((void *(*)(void))G(0x4a1a2fa0))();
     disp = dir ? ((void *(*)(void *))VT(dir, 0x44))(dir) : NULL;
     if (!disp || !(array = *(uint8_t **)((uint8_t *)disp + 0x14)) || !(ca = *(uint32_t **)(array + 0x14)))
-        return ELSEWHERE;
-    for (i = 0; i < ca[0]; i++) {
-        uint8_t *handler = ((uint8_t **)(uintptr_t)ca[2])[i];
-        uint8_t *delegate = handler ? *(uint8_t **)(handler + 0x14) : NULL;
+        return 0;
+    *out = (uint8_t **)(uintptr_t)ca[2];
+    return ca[0];
+}
+
+void *vec_keypad_find(uint32_t vtable_link)
+{
+    uint8_t **h;
+    uint32_t n = keypad_handlers(&h), i;
+    for (i = 0; i < n; i++) {
+        uint8_t *delegate = h[i] ? *(uint8_t **)(h[i] + 0x14) : NULL;
+        if (delegate && *(void **)delegate == G(vtable_link))
+            return delegate;
+    }
+    return NULL;
+}
+
+static int run_state(void)
+{
+    uint8_t **h;
+    uint32_t n = keypad_handlers(&h), i;
+    int state = ELSEWHERE;
+    static int last;
+
+    for (i = 0; i < n; i++) {
+        uint8_t *delegate = h[i] ? *(uint8_t **)(h[i] + 0x14) : NULL;
         void *fn;
         if (!delegate)
             continue;
@@ -175,6 +206,11 @@ static void tap(int x, int y)
     s_tap.state = 1;
 }
 
+void vec_input_tap(int x, int y)
+{
+    tap(x, y);
+}
+
 static void tap_poll(vec_input *in)
 {
     if (s_tap.state == 1 && in->touch_count < VEC_MAX_TOUCH) {
@@ -185,6 +221,13 @@ static void tap_poll(vec_input *in)
         s_tap.state = 2;
     } else if (s_tap.state == 2)
         s_tap.state = 0;   /* not in the list this poll: released */
+}
+
+void vec_input_send_key(int32_t key)
+{
+    s3eKeyboardEvent ev = { key, 1 };
+    if (s_key_cb[0].fn)
+        s_key_cb[0].fn(&ev, s_key_cb[0].ud);
 }
 
 static void send_key(int32_t key, int pressed)
@@ -199,28 +242,41 @@ static void send_key(int32_t key, int pressed)
 #define STICK_OFF 40
 
 /* Each slot: the buttons (or stick direction) that hold it down, and what
- * it does in a run, in the pause menu and in its quit confirm: a key (held
- * as long as the button) or a tap. The Options dialog's Controls page (controls.c) shows
+ * it does in each run_state(): in the menus, in a run, in the pause menu
+ * and in its quit confirm. An action is a key (held as long as the
+ * button) or a tap. The Options dialog's Controls page (controls.c) shows
  * this table; keep the two in step. */
 enum { STICK_L = 1, STICK_U, STICK_R, STICK_D };
 enum { NONE, KEY, TAP };
 typedef struct { int kind, a, b; } action;   /* KEY: a = s3eKey; TAP: a, b = x, y */
-static const struct { uint32_t buttons; int stick; action run, pause, quit; } s_map[] = {
-    { VEC_BTN_LEFT, STICK_L, { KEY, KEY_LEFT, 0 }, { NONE, 0, 0 }, { NONE, 0, 0 } },
-    { VEC_BTN_UP, STICK_U, { KEY, KEY_UP, 0 }, { NONE, 0, 0 }, { NONE, 0, 0 } },
-    { VEC_BTN_RIGHT, STICK_R, { KEY, KEY_RIGHT, 0 }, { NONE, 0, 0 }, { NONE, 0, 0 } },
-    { VEC_BTN_DOWN, STICK_D, { KEY, KEY_DOWN, 0 }, { NONE, 0, 0 }, { NONE, 0, 0 } },
-    /* jump / resume / Ok */
-    { VEC_BTN_CROSS, 0, { KEY, KEY_UP, 0 }, { TAP, 878, 490 }, { TAP, 363, 387 } },
-    /* slide / resume / Cancel */
-    { VEC_BTN_CIRCLE, 0, { KEY, KEY_DOWN, 0 }, { TAP, 878, 490 }, { TAP, 597, 387 } },
+#define K(k)      { KEY, k, 0 }
+#define T(x, y)   { TAP, x, y }
+#define NO        { NONE, 0, 0 }
+static const struct { uint32_t buttons; int stick; action act[4]; } s_map[] = {
+    /*                              menus             run              paused          quit? */
+    { VEC_BTN_LEFT, STICK_L,     { K(KEY_LEFT),      K(KEY_LEFT),     NO,             NO } },
+    { VEC_BTN_UP, STICK_U,       { K(KEY_UP),        K(KEY_UP),       NO,             NO } },
+    { VEC_BTN_RIGHT, STICK_R,    { K(KEY_RIGHT),     K(KEY_RIGHT),    NO,             NO } },
+    { VEC_BTN_DOWN, STICK_D,     { K(KEY_DOWN),      K(KEY_DOWN),     NO,             NO } },
+    /* confirm / jump / resume / Ok */
+    { VEC_BTN_CROSS, 0,          { K(KEY_A),         K(KEY_UP),       T(878, 490),    T(363, 387) } },
+    /* back / slide / resume / Cancel */
+    { VEC_BTN_CIRCLE, 0,         { K(KEY_BACK),      K(KEY_DOWN),     T(878, 490),    T(597, 387) } },
+    /* menus' secondary action / gadget */
+    { VEC_BTN_SQUARE, 0,         { K(KEY_1),         K(KEY_GADGET),   NO,             NO } },
     /* restart: the HUD's restart button, or the pause menu's */
-    { VEC_BTN_TRIANGLE, 0, { TAP, 760, 45 }, { TAP, 797, 490 }, { NONE, 0, 0 } },
+    { VEC_BTN_TRIANGLE, 0,       { K(KEY_2),         T(760, 45),      T(797, 490),    NO } },
     /* pause / resume / Cancel */
-    { VEC_BTN_START, 0, { TAP, 853, 45 }, { TAP, 878, 490 }, { TAP, 597, 387 } },
+    { VEC_BTN_START, 0,          { NO,               T(853, 45),      T(878, 490),    T(597, 387) } },
     /* leave the level: the pause menu's menu button, which asks first */
-    { VEC_BTN_SELECT, 0, { NONE, 0, 0 }, { TAP, 80, 490 }, { NONE, 0, 0 } },
+    { VEC_BTN_SELECT, 0,         { NO,               NO,              T(80, 490),     NO } },
+    /* the level list's STORY / BONUS tabs */
+    { VEC_BTN_L, 0,              { K(KEY_TAB_L),     NO,              NO,             NO } },
+    { VEC_BTN_R, 0,              { K(KEY_TAB_R),     NO,              NO,             NO } },
 };
+#undef K
+#undef T
+#undef NO
 #define NMAP (int)(sizeof(s_map) / sizeof(s_map[0]))
 
 static void poll_buttons(const vec_input *in)
@@ -242,13 +298,14 @@ static void poll_buttons(const vec_input *in)
     if (fresh)
         state = run_state();
     for (i = 0; i < NMAP; i++) {
-        if (want[i] && !held[i] && state != ELSEWHERE) {
-            const action *a = state == QUIT ? &s_map[i].quit : state == PAUSED ? &s_map[i].pause : &s_map[i].run;
+        if (want[i] && !held[i] && s_key_cb[0].fn) {
+            const action *a = &s_map[i].act[state];
             if (a->kind == KEY) {
-                send_key(a->a, 1);
-                sent[i] = a->a;
+                if (state != ELSEWHERE || !vec_menupad_before(a->a))
+                    send_key(a->a, 1);
+                sent[i] = a->a < VEC_KEY_TAB_L ? a->a : 0;   /* pseudo-keys have no release */
             } else if (a->kind == TAP) {
-                LOGV("button %d: tap %d,%d%s", i, a->a, a->b, state == QUIT ? " (quit?)" : state == PAUSED ? " (paused)" : "");
+                LOGV("button %d: tap %d,%d in state %d", i, a->a, a->b, state);
                 tap(a->a, a->b);
             }
         } else if (!want[i] && sent[i]) {

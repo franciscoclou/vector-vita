@@ -570,7 +570,56 @@ delegate's vtbl+0xc with the key. Delegates: dispatcher+0x14 (CCArray)
 - input.c (`run_state`) looks at the delegates on each new button press:
   a gameplay keyClicked = in a run (arrow keys, taps on the HUD), the
   pause vtable = paused (taps on the pause menu), the message box right
-  after the pause menu = quit confirm. Anywhere else buttons do nothing.
+  after the pause menu = quit confirm. Anywhere else = the menus
+  (menupad.c, below).
+
+### Menus with the gamepad (menupad.c)
+
+Each keypad class has a CCKeypadDelegate sub-vtable [keyBackClicked,
+keyMenuClicked, gamepad handler, keyClicked]; every thunk subtracts 0xec
+(the object). The dispatcher gives each key to *every* delegate. The
+keyboard callback turns s3e key 0x7e into keyBackClicked (Android Back)
+and 0x7f into keyMenuClicked; releases are ignored. Most keyClicked map
+arrows 9-12 to D-pad codes 0x15/0x13/0x16/0x14, Space 8 / Enter 4 / 0x47
+to A 0x60, and "1" 0xe / "2" 0xf to B 0x61, X 99 or Y 100 depending on
+the class, for the class's gamepad handler (vtbl+0x1c4..0x1cc).
+
+Settings singleton `0x4a102ee8()` (vtable 0x4a3f2dc8, "MySettings"):
++0x44 platform id, 0 phone here (vtbl+0x44 phone, +0x48 ==1 GameStick,
++0x4c ==2 OUYA, +0x50 console, +0x54 ==3 Samsung, +0x58 ==4 Win32, +0x5c
+==5 Win32 demo; the config's `ANDROID_DEVICE` comment lists them, the code
+never reads it); +0x1e gamepad mode (get vtbl+0x68 0x4a009bdc, set
+vtbl+0x6c 0x4a009dd4, which also tells `0x4a0471f8()`->vtbl+4). Both are
+used in dozens of places (store, saves, Win32 paths), so the port sets
+neither; menupad.c sets +0x1e only around one key where needed.
+
+| class (keypad vtable) | handler | what it does |
+|---|---|---|
+| MainScene 0x4a3f52c4 | 0x4a078f4c | Up/Down move +0x1d8 through the list +0x130 (wraps), A activates; init sets +0x1d8 only on GameStick/OUYA/Win32 |
+| OptionDialog 0x4a3f69f4 | 0x4a09c898 | Up/Down pick music/sound (label +0x13c/+0x138 coloured), Left/Right ±10, A cycles language 0x4a09c718, B closes 0x4a094ac0 |
+| SelectModeScene 0x4a3f8150 | 0x4a0b971c | Left Classic / Right Hunter (sets mode +0xcc of 0x4a056e5c()), A +0x134 (locks respected) |
+| LocationScroller 0x4a3f4e28 | 0x4a06c7c8 | Left/Right press its arrows +0x144/+0x140 |
+| TrackScene 0x4a3f8d8c | 0x4a0d5380 | A +0x134 (Continue), B +0x130 |
+| Select_trackScene 0x4a3f8b28 | 0x4a0ddf6c | Left 0x4a052a54 / Right 0x4a0520f8 scroll the level strip, A plays 0x4a0ddd3c; STORY/BONUS tabs at (124,54)/(296,54) |
+| TricksWindow 0x4a3f94a0 | 0x4a0e333c | pre-level: A plays (while +0x1b8 byte 0), Up moves to the tricks row |
+| Shop 0x4a3f863c | 0x4a0c399c | departments as one list (Right/Down next, Left/Up previous), selection [0x57] set but not shown |
+| ShopBasket 0x4a3f83dc | 0x4a0c0a18 | Left/Right scroll, A Buy +0x134, 99 equip 0x4a0533e8 (gamepad mode only) |
+| EndGameScene 0x4a3f36d4 | 0x4a029500 | A next 0x4a028ef8, B level list, 99 (key 0x28) restart |
+| Credits 0x4a3f3460 | 0x4a0232cc | Up/Down scroll speed |
+| ProfileTab 0x4a3f757c | 0x4a0a53d0 | Up/Down scroll +0x140, **unset on the phone build: crashes** |
+| ModalDialog 0x4a3f5bd0, DialogEndGame 0x4a3f59a8, GetFreeDialog 0x4a3f5780, PopupBoostDialog 0x4a3f5558, ShopModalDialog 0x4a3f88e0 | 0x4a07f6dc etc. | two buttons + selection in words that differ per class and hold other things (callbacks) on the phone build: **not used**; menupad.c presses the leftmost visible CCMenuItem under the dialog |
+| BuyCoinsDialog, ADDialog, GetFreeScene, MoreGamesVector, NewGameDialog, Profile | - | back only (keyClicked no-op) |
+
+CCMenuItem: selected +0x160, unselected +0x164, activate +0x15c, the
+selected flag byte +0xe4 (CCMenuItemSprite::selected 0x4a1dcdb8).
+MainScene's keyBackClicked 0x4a077514 asks "msg_quit" through s3eDialog,
+which the port lacks: nothing happens.
+
+**The gadget**: SceneMobile's keyClicked takes 0x60 (also 0x30, and Enter
+in gamepad mode) and calls 0x4a0add38 (`GADGET_FORCEBLASTER`, the HUD
+button's selector too, registered by 0x4a0ad4bc) when `[0x6b]+0x128` is
+set; greyed out in the Story 1-1 tutorial. A level's fail screen is the
+pause layer (logs "pauseButton").
 
 ## Options dialog
 

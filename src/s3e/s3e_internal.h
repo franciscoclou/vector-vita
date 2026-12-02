@@ -93,6 +93,13 @@ uint8_t *vec_asset_patch(const char *name, const uint8_t *data, uint32_t size, u
 void vec_menu_install(void);   /* after the image is loaded, before the entry */
 void vec_controls_install(void);   /* controls.c: the Options dialog's Controls page */
 int  vec_controls_blocks_touch(int x, int y);   /* controls.c: a touch the page swallows */
+int  vec_controls_key(int toggle, int back);   /* controls.c: a button press in the Options dialog */
+void *vec_keypad_find(uint32_t vtable_link);   /* input.c: the keypad delegate of that class, or NULL */
+void vec_input_send_key(int32_t key);            /* input.c: a key press, straight to the game */
+void vec_input_tap(int x, int y);                /* input.c: a tap at x, y (960x544) next poll */
+#define VEC_KEY_TAB_L 0x10001                    /* the port's pseudo-keys, for menupad.c only */
+#define VEC_KEY_TAB_R 0x10002
+int  vec_menupad_before(int32_t key);           /* menupad.c: 1 if it handled the menu key itself */
 int  vec_osexec_ext(uint32_t hash, void *table, uint32_t size);   /* 1 if provided */
 
 /* --- thread.c --- */
