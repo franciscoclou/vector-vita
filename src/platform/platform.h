@@ -48,6 +48,7 @@ void vec_plat_open_url(const char *url);
 /* Video: play a file full screen to its end, or until the player skips it,
  * then return 0; -1 if it cannot be played. Blocks; main thread only. */
 int vec_plat_video_play(const char *path);
+void vec_plat_video_tick(void);   /* keep the screen lit while a video plays */
 
 /* Input, sampled once per s3eDeviceYield. Coordinates are in surface
  * pixels. buttons uses the VEC_BTN_* bits. */

@@ -466,6 +466,7 @@ int vec_plat_video_play(const char *path)
         if (cur >= 0)
             draw(cur, vw, vh);
         vglSwapBuffers(GL_FALSE);
+        vec_plat_video_tick();
         if (skip_requested()) {
             skipped = 1;
             break;

@@ -8,6 +8,7 @@
 #include <psp2/common_dialog.h>
 #include <psp2/ctrl.h>
 #include <psp2/kernel/cpu.h>
+#include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/openpsid.h>
 #include <psp2/message_dialog.h>
 #include <psp2/kernel/sysmem.h>
@@ -221,9 +222,30 @@ void vec_vita_show_error(const char *msg)
     sceMsgDialogTerm();
 }
 
+/* Tell the system the game is running, about once a second: without it
+ * the Vita's auto-standby timer can put it to sleep mid-game. Only
+ * auto-standby is held off; the screen still dims on the user's timer
+ * when nothing is pressed, and the power button still suspends. */
+static void power_tick(int type)
+{
+    static uint64_t last;
+    uint64_t now = vec_plat_time_us();
+    if (now - last < 1000000)
+        return;
+    last = now;
+    sceKernelPowerTick(type);
+}
+
 void vec_plat_swap(void)
 {
     vglSwapBuffers(GL_FALSE);
+    power_tick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
+}
+
+void vec_plat_video_tick(void)
+{
+    /* nothing is pressed while a video plays: keep the screen lit too */
+    power_tick(SCE_KERNEL_POWER_TICK_DISABLE_OLED_DIMMING);
 }
 
 void vec_plat_gl_mem_free(uint32_t *vram_kb, uint32_t *ram_kb)
