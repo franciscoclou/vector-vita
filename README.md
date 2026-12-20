@@ -125,9 +125,10 @@ network at all.
 **This repository and its releases contain no APK, no game code and no game data.**
 You have to own the game and supply it yourself.
 
-Only `sce_sys/` comes from the game's artwork: the LiveArea icon and background,
-made from the game's icon and key art. They're in the VPK because the LiveArea
-needs them. Everything else the port draws is its own: the button glyphs and
+Only two folders hold the game's artwork. `sce_sys/` has the LiveArea icon and
+background, which are in the VPK because the LiveArea needs them.
+`res/livearea/` has the game's key art they are cut from, which
+`scripts/make_livearea.py` uses to make them. Everything else the port draws is its own: the button glyphs and
 the "NOW ON PS VITA" text in `src/assets/`, which is laid over the game's menu
 banner while it runs.
 
