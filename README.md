@@ -2,6 +2,8 @@
 
 An unofficial port of *Vector* 1.2.0 (Nekki) to the PlayStation Vita.
 
+![A run in Downtown, on a Vita](docs/shots/run.jpg)
+
 The game's original ARM code runs unmodified on the Vita. This project supplies
 what sits underneath it: a loader for the game's executable and a replacement
 for the Android runtime it was built on. The game itself comes from your own
@@ -13,7 +15,11 @@ copy of the APK, and nothing here runs without it.
 - The intro and ending videos, if you have ffmpeg when you prepare the game data.
 - Offline only.
 
+![The main menu](docs/shots/menu.jpg)
+
 ## Controls
+
+![The Controls page, in Options and the pause menu](docs/shots/controls.jpg)
 
 | Button | In a run | Paused | Menus |
 |---|---|---|---|
@@ -160,6 +166,8 @@ To test on a device, unzip your APK into `apk/` and run
 `./scripts/prepare_game.sh`. It fills `game_out/` using `make_game_data.py`, and
 that folder is what goes to `ux0:data/vector/`. `./scripts/package_release.sh v1.0`
 makes the files for a release in `release/`.
+
+`docs/shots/` holds screenshots of the game running on a Vita.
 
 ### How it works
 
