@@ -100,6 +100,7 @@ void vec_input_tap(int x, int y);                /* input.c: a tap at x, y (960x
 #define VEC_KEY_TAB_L 0x10001                    /* the port's pseudo-keys, for menupad.c only */
 #define VEC_KEY_TAB_R 0x10002
 int  vec_menupad_before(int32_t key);           /* menupad.c: 1 if it handled the menu key itself */
+void vec_menupad_options_closed(void *dlg);     /* menupad.c: that OptionDialog is being destroyed */
 int  vec_osexec_ext(uint32_t hash, void *table, uint32_t size);   /* 1 if provided */
 
 /* --- thread.c --- */

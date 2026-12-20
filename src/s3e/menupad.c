@@ -108,17 +108,109 @@ static int mainscene_before(uint8_t *ms, int32_t key, const dlg2 *unused)
 }
 
 /* --- OptionDialog ---------------------------------------------------------
- * Its own handler (0x4a09c898): Up/Down pick the music or sound slider
- * (its label turns yellow), Left/Right move it by 10, A cycles the
- * language (0x4a09c718), B closes (0x4a094ac0). The port's Controls page
- * (controls.c) takes Triangle, and every key while it shows. A is left
- * out: Cross pressed out of habit would switch to a language the player
- * may not read (Language and Graphics stay touch). */
+ * Its own handler (0x4a09c898) knows two rows: Up/Down toggle +0x240
+ * between music (0) and sound (1), colouring their labels yellow and
+ * white, and Left/Right move that slider by 10; A cycles the language
+ * (0x4a09c718), wherever the selection is, B closes (0x4a094ac0).
+ *
+ * The port walks four rows instead: Music, Sound, Language, Graphics,
+ * the selected label yellow as the game does, the others in the
+ * dialog's blue. On the sliders Left/Right go to the game (with +0x240
+ * set to the row); on Language and Graphics Left/Right step the value
+ * back and forth and Cross steps it forward, through the dialog's own
+ * selectors: 0x4a09c718 (the language index +0x1b8, 0..26, +1 wrapping)
+ * and 0x4a096760 (the quality, settings vtbl+0x28/+0x10, 2 -> 1 -> 0 ->
+ * 2, saved and relabelled at once). Cross on a slider does nothing. The
+ * Controls page (controls.c) takes Triangle, and every key while it
+ * shows. */
+#define OPT_LABEL_MUSIC  0x138
+#define OPT_LABEL_SOUND  0x13c
+#define OPT_LABEL_LANG   0x140
+#define OPT_LABEL_GRAF   0x148
+#define OPT_LANG_INDEX   0x1b8
+#define OPT_SLIDER_SOUND 0x240   /* byte: the game's handler moves the sound slider, else music */
+#define OPT_NEXT_LANG    0x4a09c718
+#define OPT_NEXT_GRAF    0x4a096760
+#define OPT_LANGUAGES    27
+#define LABEL_SET_COLOR  0x188
+
+enum { ROW_MUSIC, ROW_SOUND, ROW_LANG, ROW_GRAF, NROWS };
+static struct { uint8_t *dlg; int row; } s_opt = { NULL, -1 };
+
+static void options_colour(uint8_t *dlg)
+{
+    static const int labels[NROWS] = { OPT_LABEL_MUSIC, OPT_LABEL_SOUND, OPT_LABEL_LANG, OPT_LABEL_GRAF };
+    static const uint8_t yellow[3] = { 0xff, 0xff, 0x00 }, blue[3] = { 0xb4, 0xd9, 0xf0 };
+    int i;
+    for (i = 0; i < NROWS; i++) {
+        void *l = *(void **)(dlg + labels[i]);
+        if (l)
+            ((void (*)(void *, const uint8_t *))VT(l, LABEL_SET_COLOR))(l, i == s_opt.row ? yellow : blue);
+    }
+}
+
+static void options_step(uint8_t *dlg, int row, int forward)
+{
+    void (*next)(void *) = (void (*)(void *))G(row == ROW_LANG ? OPT_NEXT_LANG : OPT_NEXT_GRAF);
+    if (row == ROW_LANG && !forward) {
+        /* the selector adds one (26 wraps to 0): start two before */
+        int32_t *idx = (int32_t *)(dlg + OPT_LANG_INDEX);
+        int target = ((*idx % OPT_LANGUAGES) + OPT_LANGUAGES - 1) % OPT_LANGUAGES;
+        *idx = (target + OPT_LANGUAGES - 1) % OPT_LANGUAGES;
+    } else if (row == ROW_GRAF && !forward)
+        next(dlg);   /* three values: back one = forward two */
+    next(dlg);
+    LOGI("menupad: Options %s %s", row == ROW_LANG ? "language" : "graphics", forward ? "next" : "previous");
+}
+
 static int options_before(uint8_t *dlg, int32_t key, const dlg2 *d)
 {
-    (void)dlg;
     (void)d;
-    return vec_controls_key(key == KEY_2, key == KEY_BACK);
+    if (vec_controls_key(key == KEY_2, key == KEY_BACK))
+        return 1;
+    if (dlg != s_opt.dlg) {   /* a new dialog: nothing selected */
+        s_opt.dlg = dlg;
+        s_opt.row = -1;
+    }
+    switch (key) {
+    case KEY_UP:
+    case KEY_DOWN:
+        if (s_opt.row < 0)
+            s_opt.row = ROW_MUSIC;
+        else
+            s_opt.row = (s_opt.row + (key == KEY_DOWN ? 1 : NROWS - 1)) % NROWS;
+        options_colour(dlg);
+        return 1;
+    case KEY_LEFT:
+    case KEY_RIGHT:
+        if (s_opt.row < 0) {
+            s_opt.row = ROW_MUSIC;
+            options_colour(dlg);
+        }
+        if (s_opt.row == ROW_LANG || s_opt.row == ROW_GRAF) {
+            options_step(dlg, s_opt.row, key == KEY_RIGHT);
+            options_colour(dlg);   /* a new language relabels the rows */
+            return 1;
+        }
+        dlg[OPT_SLIDER_SOUND] = s_opt.row == ROW_SOUND;
+        return 0;   /* the game moves the slider */
+    case KEY_A:
+        if (s_opt.row == ROW_LANG || s_opt.row == ROW_GRAF) {
+            options_step(dlg, s_opt.row, 1);
+            options_colour(dlg);
+        }
+        return 1;
+    }
+    return 0;
+}
+
+/* OptionDialog is gone (controls.c's destructor hook): forget its rows. */
+void vec_menupad_options_closed(void *dlg)
+{
+    if ((uint8_t *)dlg == s_opt.dlg) {
+        s_opt.dlg = NULL;
+        s_opt.row = -1;
+    }
 }
 
 /* --- dialogs ----------------------------------------------------------------
@@ -180,6 +272,133 @@ static int dialog_before(uint8_t *obj, int32_t key, const dlg2 *unused)
     LOGI("menupad: %s: %d buttons, Cross presses %p", class_name(obj), n, pick);
     if (pick)
         item_call(pick, ITEM_ACTIVATE);
+    return 1;
+}
+
+/* --- a free selection over a screen's buttons --------------------------------
+ * For a screen whose gamepad handler does nothing on the phone build
+ * (BuyCoinsDialog's keyClicked is a no-op): its visible CCMenuItems, as
+ * cocos2d sees them, with a selection the D-pad moves to the nearest
+ * button that way, shown pressed (selected()), and Cross activating it
+ * as a tap would (unselected(), activate()). The first key selects the
+ * top-left one. Only the buttons whose target is the screen itself count:
+ * the top bar's "+" sits in the dialog's tree but calls the bar (and
+ * opens this same dialog). Positions go up the parents with their scales;
+ * anchors are left out, which shifts siblings alike. */
+#define ITEM_TARGET  0xe8   /* CCMenuItem::m_pListener */
+#define NODE_SCALE_X 0x20
+#define NODE_SCALE_Y 0x24
+
+static void world_pos(void *node, float *x, float *y)
+{
+    float wx = 0.0f, wy = 0.0f;
+    int guard = 0;
+    for (void *n = node; n && guard < 16; n = *(void **)((uint8_t *)n + NODE_PARENT), guard++) {
+        const float *p = (const float *)((uint8_t *)n + NODE_POS_X);
+        void *parent = *(void **)((uint8_t *)n + NODE_PARENT);
+        float sx = 1.0f, sy = 1.0f;
+        wx += p[0];
+        wy += p[1];
+        if (parent) {
+            sx = *(float *)((uint8_t *)parent + NODE_SCALE_X);
+            sy = *(float *)((uint8_t *)parent + NODE_SCALE_Y);
+            wx *= sx;
+            wy *= sy;
+        }
+    }
+    *x = wx;
+    *y = wy;
+}
+
+static struct { uint8_t *screen; void *sel; float scale; } s_nav;
+
+/* The game's pressed image is close to the normal one, so the selected
+ * button is also drawn a little larger. */
+#define NAV_GROW 1.08f
+#define NODE_SET_SCALE 0x38
+
+static void nav_select(void *item)
+{
+    s_nav.sel = item;
+    s_nav.scale = *(float *)((uint8_t *)item + NODE_SCALE_X);
+    item_call(item, ITEM_SELECTED);
+    ((void (SOFTFP *)(void *, float))VT(item, NODE_SET_SCALE))(item, s_nav.scale * NAV_GROW);
+}
+
+static void nav_unselect(void)
+{
+    void *item = s_nav.sel;
+    item_call(item, ITEM_UNSELECTED);
+    ((void (SOFTFP *)(void *, float))VT(item, NODE_SET_SCALE))(item, s_nav.scale);
+    s_nav.sel = NULL;
+}
+
+static int nav_before(uint8_t *obj, int32_t key, const dlg2 *unused)
+{
+    void *items[24], *best = NULL;
+    float ix[24], iy[24], sx = 0.0f, sy = 0.0f, best_d = 1e30f;
+    int n, i, j, cur = -1;
+    (void)unused;
+    if (key == KEY_BACK)
+        return 0;
+    if (obj != s_nav.screen) {
+        s_nav.screen = obj;
+        s_nav.sel = NULL;
+    }
+    n = collect_items(obj, items, 0, 24, 0);
+    for (i = j = 0; i < n; i++) {
+        if (*(void **)((uint8_t *)items[i] + ITEM_TARGET) != obj)
+            continue;   /* another node's button: the top bar's "+" */
+        items[j] = items[i];
+        world_pos(items[j], &ix[j], &iy[j]);
+        if (items[j] == s_nav.sel)
+            cur = j;
+        j++;
+    }
+    n = j;
+    if (!n)
+        return 1;
+    if (cur < 0) {   /* nothing (or a vanished button) selected: the top-left one */
+        for (i = 0; i < n; i++)
+            if (!best || iy[i] > sy + 1.0f || (iy[i] > sy - 1.0f && ix[i] < sx)) {
+                best = items[i];
+                sx = ix[i];
+                sy = iy[i];
+            }
+        nav_select(best);
+        LOGI("menupad: %s: %d buttons, selected %p", class_name(obj), n, best);
+        return 1;
+    }
+    if (key == KEY_A) {
+        void *sel = s_nav.sel;
+        nav_unselect();   /* the screen may close or rebuild */
+        LOGI("menupad: %s: Cross presses %p", class_name(obj), sel);
+        item_call(sel, ITEM_ACTIVATE);
+        return 1;
+    }
+    for (i = 0; i < n; i++) {
+        float dx = ix[i] - ix[cur], dy = iy[i] - iy[cur], along, across, d;
+        if (i == cur)
+            continue;
+        switch (key) {
+        case KEY_LEFT: along = -dx; across = dy; break;
+        case KEY_RIGHT: along = dx; across = dy; break;
+        case KEY_UP: along = dy; across = dx; break;   /* y grows upwards */
+        case KEY_DOWN: along = -dy; across = dx; break;
+        default: return 1;
+        }
+        if (along < 1.0f)
+            continue;
+        d = along + 2.0f * (across < 0 ? -across : across);   /* prefer the same row or column */
+        if (d < best_d) {
+            best_d = d;
+            best = items[i];
+        }
+    }
+    if (best) {
+        nav_unselect();
+        nav_select(best);
+    }
     return 1;
 }
 
@@ -277,12 +496,15 @@ typedef int (*hook_fn)(uint8_t *obj, int32_t key, const dlg2 *d);   /* 1 = handl
 #define DIALOG       { 0, 0, 0 }, dialog_before
 #define NODLG        { 0, 0, 0 }
 static const struct { uint32_t vt; int keys; dlg2 d; hook_fn before; const char *name; } s_screens[] = {
-    { 0x4a3f69f4, B_ARROWS | B_2 | B_BACK, NODLG, options_before, "OptionDialog" },
+    { 0x4a3f69f4, B_ARROWS | B_A | B_2 | B_BACK, NODLG, options_before, "OptionDialog" },
     { 0x4a3f5bd0, B_A | B_BACK, DIALOG, "ModalDialog" },
     { 0x4a3f59a8, B_A | B_BACK, DIALOG, "DialogEndGame" },
     { 0x4a3f5780, B_A | B_BACK, DIALOG, "GetFreeDialog" },
     { 0x4a3f5558, B_A | B_BACK, DIALOG, "PopupBoostDialog" },
     { 0x4a3f88e0, B_A | B_BACK, DIALOG, "ShopModalDialog" },
+    /* the coin packs (keyClicked a no-op; the buttons tell the handler
+     * 0x4a010c28 the pack by tag), below the message boxes opened over it */
+    { 0x4a3f31fc, B_ARROWS | B_A | B_BACK, NODLG, nav_before, "BuyCoinsDialog" },
     { 0x4a3f757c, B_BACK, NODLG, NULL, "ProfileTab" },          /* Stats: no table to scroll */
     { 0x4a3f3460, B_UP | B_DOWN | B_BACK, NODLG, NULL, "Credits" },   /* scroll speed */
     { 0x4a3f36d4, B_A | B_2 | B_BACK, NODLG, endgame_before, "EndGameScene" },

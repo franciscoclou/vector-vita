@@ -596,7 +596,7 @@ neither; menupad.c sets +0x1e only around one key where needed.
 | class (keypad vtable) | handler | what it does |
 |---|---|---|
 | MainScene 0x4a3f52c4 | 0x4a078f4c | Up/Down move +0x1d8 through the list +0x130 (wraps), A activates; init sets +0x1d8 only on GameStick/OUYA/Win32 |
-| OptionDialog 0x4a3f69f4 | 0x4a09c898 | Up/Down pick music/sound (label +0x13c/+0x138 coloured), Left/Right ±10, A cycles language 0x4a09c718, B closes 0x4a094ac0 |
+| OptionDialog 0x4a3f69f4 | 0x4a09c898 | Up/Down pick music/sound (label +0x13c/+0x138 coloured), Left/Right ±10, A cycles language 0x4a09c718, B closes 0x4a094ac0; the port walks four rows instead (below) |
 | SelectModeScene 0x4a3f8150 | 0x4a0b971c | Left Classic / Right Hunter (sets mode +0xcc of 0x4a056e5c()), A +0x134 (locks respected) |
 | LocationScroller 0x4a3f4e28 | 0x4a06c7c8 | Left/Right press its arrows +0x144/+0x140 |
 | TrackScene 0x4a3f8d8c | 0x4a0d5380 | A +0x134 (Continue), B +0x130 |
@@ -608,7 +608,8 @@ neither; menupad.c sets +0x1e only around one key where needed.
 | Credits 0x4a3f3460 | 0x4a0232cc | Up/Down scroll speed |
 | ProfileTab 0x4a3f757c | 0x4a0a53d0 | Up/Down scroll +0x140, **unset on the phone build: crashes** |
 | ModalDialog 0x4a3f5bd0, DialogEndGame 0x4a3f59a8, GetFreeDialog 0x4a3f5780, PopupBoostDialog 0x4a3f5558, ShopModalDialog 0x4a3f88e0 | 0x4a07f6dc etc. | two buttons + selection in words that differ per class and hold other things (callbacks) on the phone build: **not used**; menupad.c presses the leftmost visible CCMenuItem under the dialog |
-| BuyCoinsDialog, ADDialog, GetFreeScene, MoreGamesVector, NewGameDialog, Profile | - | back only (keyClicked no-op) |
+| BuyCoinsDialog 0x4a3f31fc | - | keyClicked no-op; the port moves a selection over its own buttons (below) |
+| ADDialog, GetFreeScene, MoreGamesVector, NewGameDialog, Profile | - | back only (keyClicked no-op) |
 
 CCMenuItem: selected +0x160, unselected +0x164, activate +0x15c, the
 selected flag byte +0xe4 (CCMenuItemSprite::selected 0x4a1dcdb8).
@@ -620,6 +621,31 @@ in gamepad mode) and calls 0x4a0add38 (`GADGET_FORCEBLASTER`, the HUD
 button's selector too, registered by 0x4a0ad4bc) when `[0x6b]+0x128` is
 set; greyed out in the Story 1-1 tutorial. A level's fail screen is the
 pause layer (logs "pauseButton").
+
+### Options rows and the coin packs with the gamepad (menupad.c)
+
+- **OptionDialog** fields: row labels music +0x138, sound +0x13c,
+  language +0x140, graphics +0x148 (colour b4d9f0); value labels
+  language +0x144, graphics +0x14c (white); sliders +0x1a8/+0x1ac;
+  +0x240 byte = the game's handler moves the sound slider (else music),
+  its Up/Down toggle it and colour the two labels ffff00 / ffffff
+  (0x4a371288). Language index +0x1b8, 0..26; **0x4a09c718** (the
+  button's selector) adds one, wrapping 26 -> 0, saves, relabels the
+  dialog (0x4a09b830) and sets the value label's font. Graphics:
+  **0x4a096760** steps settings vtbl+0x28 2 -> 1 -> 0 -> 2 through vtbl+0x10
+  (0x4a009cb8: settings+0x14, written to the settings file at once) and
+  relabels (0x4a096180: options_graf_high/normal/low). Content scale =
+  settings vtbl+8 (0x4a009b14, settings+0x24); the content layer's scale =
+  min(s * h / 1536, w * s / 2048). The port walks Music, Sound, Language,
+  Graphics with Up/Down (yellow = selected), Left/Right move a slider or
+  step a value back/forth, Cross steps a value forward.
+- **BuyCoinsDialog** (typeinfo 0x4a3f3220, vtables 0x4a3f2fe8 primary,
+  0x4a3f31fc keypad): four `moneyButton` packs, GET FREE (tag 1006, the
+  GetFree scene) and the back button, all CCMenuItemSprite with the
+  dialog as target (CCMenuItem +0xe8 m_pListener); the handler 0x4a010c28
+  takes the pack from the tag - 1000 and ignores taps while +0x14c (a
+  purchase) is set. The top bar's "+" lives in the dialog's tree but its
+  target is the bar. It opens from the "+" and from Store -> Coins.
 
 ### Pause menu and tutorial prompts (controls.c)
 

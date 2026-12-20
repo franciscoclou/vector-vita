@@ -440,6 +440,7 @@ typedef void *(*dtor_fn)(void *self);
 
 static void forget(void *self)
 {
+    vec_menupad_options_closed(self);
     if (self == s_dlg.dialog)
         memset(&s_dlg, 0, sizeof(s_dlg));
 }
