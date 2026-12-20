@@ -1,5 +1,7 @@
 # Vector for PS Vita
 
+![Vector, ported to PS Vita by franciscoclou](sce_sys/livearea/contents/bg.png)
+
 An unofficial port of *Vector* 1.2.0 (Nekki) to the PlayStation Vita.
 
 ![A run in Downtown, on a Vita](docs/shots/run.jpg)
