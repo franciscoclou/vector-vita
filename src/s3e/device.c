@@ -100,17 +100,45 @@ static struct { s3eCallback fn; void *ud; } s_dev_cb[32];
 
 int vec_quit_requested(void) { return s_quit; }
 
+/* The game back from a suspension (vec_plat_resumes): Android's runtime
+ * sends S3E_DEVICE_PAUSE when the app leaves the screen and
+ * S3E_DEVICE_UNPAUSE when it comes back; the Vita warns of neither, so
+ * both go on the next yield after it is back. The game registers them in
+ * its main loop (0x4a1e10c0): AppDelegate's applicationDidEnterBackground
+ * (0x4a0092b8) presses the run's pause button if a run is going, stops a
+ * video and pauses the music; applicationWillEnterForeground (0x4a009000)
+ * resumes the music. Main thread only, as every other callback. */
+#define S3E_DEVICE_PAUSE   0
+#define S3E_DEVICE_UNPAUSE 1
+
+static void poll_resume(void)
+{
+    static uint32_t seen;
+    uint32_t now = vec_plat_resumes();
+    if (now == seen)
+        return;
+    seen = now;
+    LOGI("device: back from a suspension: PAUSE%s, UNPAUSE%s", s_dev_cb[S3E_DEVICE_PAUSE].fn ? "" : " (none)",
+         s_dev_cb[S3E_DEVICE_UNPAUSE].fn ? "" : " (none)");
+    if (s_dev_cb[S3E_DEVICE_PAUSE].fn)
+        s_dev_cb[S3E_DEVICE_PAUSE].fn(NULL, s_dev_cb[S3E_DEVICE_PAUSE].ud);
+    if (s_dev_cb[S3E_DEVICE_UNPAUSE].fn)
+        s_dev_cb[S3E_DEVICE_UNPAUSE].fn(NULL, s_dev_cb[S3E_DEVICE_UNPAUSE].ud);
+}
+
 /* Marmalade delivers every callback (input, timers) on the main thread.
  * The game's loader thread yields too; dispatching there would deliver
  * each touch twice, concurrently, and the second touch-end crashes in
  * cocos2d's touch dictionary (link 0x4a02f8cc). */
-static int64_t vec_s3eDeviceYield(int32_t ms)
+static int64_t yield(int32_t ms, int resume)
 {
     uint64_t until = vec_time_ms() + (ms > 0 ? (uint32_t)ms : 0);
     if (!vec_thread_is_main()) {
         vec_plat_sleep_us(ms > 0 ? (uint32_t)ms * 1000 : 0);
         return 0;
     }
+    if (resume)
+        poll_resume();
     do {
         vec_input_poll();
         vec_sound_poll();
@@ -123,9 +151,16 @@ static int64_t vec_s3eDeviceYield(int32_t ms)
     return 0;
 }
 
+/* Only the game's main loop (0x4a1e10c0, between frames) calls
+ * s3eDeviceYield, so the resume callbacks go there and nowhere else. */
+static int64_t vec_s3eDeviceYield(int32_t ms)
+{
+    return yield(ms, 1);
+}
+
 static int64_t vec_s3eDeviceYieldUntilEvent(int32_t ms)
 {
-    return vec_s3eDeviceYield(ms > 0 ? (ms < 16 ? ms : 16) : 0);
+    return yield(ms > 0 ? (ms < 16 ? ms : 16) : 0, 0);
 }
 
 static int32_t vec_s3eDeviceCheckQuitRequest(void) { return s_quit; }

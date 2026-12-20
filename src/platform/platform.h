@@ -42,6 +42,11 @@ void vec_plat_gl_mem_free(uint32_t *vram_kb, uint32_t *ram_kb);
 typedef void (*vec_audio_fill)(int16_t *out, int frames);
 void vec_plat_audio_start(int rate, vec_audio_fill fill);
 
+/* How many times the game has come back after being suspended (the PS
+ * button, or the power button and back), counted since boot. The game
+ * gets no warning before; this tells it afterwards. Main thread. */
+uint32_t vec_plat_resumes(void);
+
 /* Open a web page in the system browser (the Vita's, over the game). */
 void vec_plat_open_url(const char *url);
 

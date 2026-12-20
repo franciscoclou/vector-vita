@@ -11,6 +11,7 @@
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/openpsid.h>
 #include <psp2/message_dialog.h>
+#include <psp2/power.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/kernel/processmgr.h>
@@ -114,6 +115,57 @@ const char *vec_plat_device_id(void)
             snprintf(id + i * 2, 3, "%02x", (unsigned char)psid.id[i]);
     }
     return id;
+}
+
+/* Resumes. An app is suspended without notice when the PS button takes the
+ * player to LiveArea, or the power button puts the Vita to sleep; the
+ * power callback then says it is back (APP_RESUME after LiveArea,
+ * SYSTEM_RESUME after sleep: the non-system mask 0x00361180 has no
+ * suspend flag). Power callbacks run only in a thread that waits with
+ * callbacks enabled: this one, started on the first poll. */
+static volatile uint32_t s_resumes;
+
+static int power_cb(int notify_id, int count, int arg, void *common)
+{
+    (void)notify_id;
+    (void)count;
+    (void)common;
+    if (arg & (SCE_POWER_CB_APP_RESUME | SCE_POWER_CB_SYSTEM_RESUME)) {
+        s_resumes++;
+        LOGI("power: resumed (%#x, process time %llu ms)", (unsigned)arg,
+             (unsigned long long)(vec_plat_time_us() / 1000));
+    }
+    return 0;
+}
+
+static int power_thread(SceSize args, void *argp)
+{
+    SceUID cb;
+    int r;
+    (void)args;
+    (void)argp;
+    cb = sceKernelCreateCallback("vec_power_cb", 0, power_cb, NULL);
+    r = cb < 0 ? cb : scePowerRegisterCallback(cb);
+    if (r < 0) {
+        LOGE("power callback: %#x; resumes go unnoticed", r);
+        return 0;
+    }
+    for (;;)
+        sceKernelDelayThreadCB(1000 * 1000);
+    return 0;
+}
+
+uint32_t vec_plat_resumes(void)
+{
+    static int started;
+    if (!started) {
+        SceUID th = sceKernelCreateThread("vec_power", power_thread, 0x10000100, 0x4000, 0,
+                                          SCE_KERNEL_CPU_MASK_USER_2, NULL);
+        started = 1;
+        if (th < 0 || sceKernelStartThread(th, 0, NULL) < 0)
+            LOGE("cannot start the power thread: %#x", th);
+    }
+    return s_resumes;
 }
 
 /* sceAudioOutOutput blocks until the previous block has played, so this

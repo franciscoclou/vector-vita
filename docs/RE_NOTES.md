@@ -709,3 +709,25 @@ property-enum findings (s3eSurfaceGetInt, s3eGLGetInt, s3eMemoryGetInt,
 s3ePointerGetInt, s3eFileGetFileInt, s3eCompression) came from that SDK's
 copy and are a good first guess. Check any that matter against this one with
 `./scripts/rea.sh decompile libs3e <function>`.
+
+## Suspend and resume
+
+- The game's main loop (cocos2d-x CCApplication::Run, **0x4a1e10c0**,
+  the only caller of s3eDeviceYield) registers S3E_DEVICE_PAUSE (0) ->
+  0x4a1e0f48 and S3E_DEVICE_UNPAUSE (1) -> 0x4a1e0f6c, which call
+  AppDelegate (vtable 0x4a3f2d78) vtbl+0xc **applicationDidEnterBackground
+  0x4a0092b8** and vtbl+0x10 **applicationWillEnterForeground 0x4a009000**.
+- Background: in a run (not already paused) presses the run's pause
+  button; stops a playing video; logs ">>> application go Pause";
+  schedules the push_2hours/4hours/2days/7days local notifications
+  through the Android wrapper (vtable 0x4a3f99a8; the s3eAndroidNotifications
+  extension, hash 0x8563448b, is unavailable: one s3eDebugAssertShow and
+  the calls are skipped); stores s3eAudioIsPlaying() == 1 at app+0x18
+  and pauses the music. Foreground: cancels the notifications, clears
+  the flag 0x4a122354()+0xf3, resumes the music if app+0x18.
+- The Vita gives no warning before a suspension. The port counts resumes
+  from a power callback (vita.c) and sends PAUSE then UNPAUSE on the main
+  loop's next yield. Seen on the Vita (3.65): back from LiveArea arg
+  0x200000 (APP_RESUME), back from sleep 0xa00000 (APP_RESUME |
+  APP_RESUMING). sceKernelGetProcessTimeWide does not advance while
+  suspended, so the game sees no time jump.
