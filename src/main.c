@@ -5,11 +5,9 @@
  * slots at our s3e/EGL/GLES shims (src/s3e/). There is no libs3e_android.so
  * involved: we are the Marmalade runtime.
  *
- * Bring-up stage: no shims exist yet, so every import resolves to a logging
- * stub, and the entry point is NOT run unless VEC_RUN_ENTRY is defined
- * (its first s3eMallocBase would return NULL). What this build proves is
- * the toolchain, the VPK, kubridge mapping, the relocations, and the
- * log/dump pipeline.
+ * The game's entry point runs when VEC_RUN_ENTRY is defined (the default;
+ * -DVEC_RUN_ENTRY=OFF stops after loading and patching the image, for
+ * work on the loader alone).
  */
 
 #include "loader/s3e_loader.h"

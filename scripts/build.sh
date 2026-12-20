@@ -5,7 +5,8 @@
 #   ./scripts/build.sh clean        wipe build/ first
 #   ./scripts/build.sh verbose      compile in per-frame LOGV() output
 #   ./scripts/build.sh entry        jump into the game's entry point
-#                                   (VEC_RUN_ENTRY; off during bring-up)
+#                                   (VEC_RUN_ENTRY, on by default;
+#                                   -DVEC_RUN_ENTRY=OFF only loads the image)
 #   ./scripts/build.sh release      the public build, in build-release/: logs
 #                                   to the memory card only, no network
 #

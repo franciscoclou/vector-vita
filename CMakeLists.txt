@@ -24,7 +24,7 @@ set(VEC_LOG_HOST "255.255.255.255" CACHE STRING "PC IP that receives debug logs"
 set(VEC_LOG_PORT "18194"         CACHE STRING "UDP port for debug logs")
 option(VEC_VERBOSE_LOG "Compile in per-frame LOGV() output" OFF)
 option(VEC_RELEASE "Public build: log to the memory card only, no network" OFF)
-option(VEC_RUN_ENTRY "Jump into the game's entry point (off until the shims exist)" OFF)
+option(VEC_RUN_ENTRY "Jump into the game's entry point (off: load the image and stop, for loader work)" ON)
 option(VEC_CALLTIME "Time every s3e shim; slow frames name the ones they spent their time in" OFF)
 
 set(CMAKE_C_STANDARD 99)
