@@ -654,6 +654,20 @@ pause layer (logs "pauseButton").
   first pause of a level, at 0,0 with scale 1. Buttons (y 490): menu
   `exitPauseButton` 80, sound/music toggles, `reloadButton` 797,
   `playButton` 878. The port adds a glyph above menu/restart/play.
+- PauseLayer destructors: slot 1 0x4a09ce4c, slot 2 (deleting)
+  0x4a09d328 (vtable 0x4a3f6a48); it lives until the level is left and is
+  rebuilt by init on the next level's first pause. Its dim layer is
+  `CCLayerColor::create(ccColor4B)` **0x4a1d7434** (0,0,0,0xc9), scale 5,
+  z -2. `CCLayer::create()` is **0x4a1d7330**. The run does not load the
+  back button's frames: settings vtbl+4 gives the art's suffix (std::string
+  out, this), and `CCSpriteFrameCache::sharedSpriteFrameCache()`
+  0x4a2b6ed8 / `addSpriteFramesWithFile(plist)` 0x4a2b9438 load
+  `common_content1<suffix>.plist` (the frames were already cached on the
+  Vita: the menus leave them in).
+- The port's Controls toggle sits at (290,490), between the menu button
+  and the sound toggle; the page goes in its own CCLayer (scale as the
+  Options dialog's content, 0.708 at content scale 2) over a CCLayerColor
+  (0,0,0,0xf8) at z 50/51 of the pause layer.
 - Tutorial prompts: SceneMobile virtual **0x4a0ae794** (slot 0x4a3f7c58)
   builds a node +0x148 holding the label +0x14c (`help_*_txt` + `help_*1`
   from `localization_all.xml` in common_xml.dz; console variants

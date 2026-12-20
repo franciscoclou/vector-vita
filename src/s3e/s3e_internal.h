@@ -94,6 +94,7 @@ void vec_menu_install(void);   /* after the image is loaded, before the entry */
 void vec_controls_install(void);   /* controls.c: the Options dialog's Controls page */
 int  vec_controls_blocks_touch(int x, int y);   /* controls.c: a touch the page swallows */
 int  vec_controls_key(int toggle, int back);   /* controls.c: a button press in the Options dialog */
+int  vec_controls_pause_key(int toggle, int back);   /* controls.c: a button press in the pause menu */
 void *vec_keypad_find(uint32_t vtable_link);   /* input.c: the keypad delegate of that class, or NULL */
 void vec_input_send_key(int32_t key);            /* input.c: a key press, straight to the game */
 void vec_input_tap(int x, int y);                /* input.c: a tap at x, y (960x544) next poll */

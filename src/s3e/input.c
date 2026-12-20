@@ -262,7 +262,7 @@ static const struct { uint32_t buttons; int stick; action act[4]; } s_map[] = {
     { VEC_BTN_CROSS, 0,          { K(KEY_A),         K(KEY_UP),       T(878, 490),    T(363, 387) } },
     /* back / slide / resume / Cancel */
     { VEC_BTN_CIRCLE, 0,         { K(KEY_BACK),      K(KEY_DOWN),     T(878, 490),    T(597, 387) } },
-    /* menus' secondary action / gadget */
+    /* menus' secondary action / gadget / the Controls page (controls.c) */
     { VEC_BTN_SQUARE, 0,         { K(KEY_1),         K(KEY_GADGET),   NO,             NO } },
     /* restart: the HUD's restart button, or the pause menu's */
     { VEC_BTN_TRIANGLE, 0,       { K(KEY_2),         T(760, 45),      T(797, 490),    NO } },
@@ -300,7 +300,13 @@ static void poll_buttons(const vec_input *in)
     for (i = 0; i < NMAP; i++) {
         if (want[i] && !held[i] && s_key_cb[0].fn) {
             const action *a = &s_map[i].act[state];
-            if (a->kind == KEY) {
+            uint32_t b = s_map[i].buttons;
+            /* the pause menu's Controls page (controls.c): Square opens and
+             * closes it; while it shows, it takes every press */
+            if (state == PAUSED &&
+                vec_controls_pause_key(b == VEC_BTN_SQUARE, b == VEC_BTN_CIRCLE || b == VEC_BTN_START))
+                ;
+            else if (a->kind == KEY) {
                 if (state != ELSEWHERE || !vec_menupad_before(a->a))
                     send_key(a->a, 1);
                 sent[i] = a->a < VEC_KEY_TAB_L ? a->a : 0;   /* pseudo-keys have no release */
@@ -327,7 +333,7 @@ void vec_input_poll(void)
     renumber(&in);
     poll_buttons(&in);
 
-    /* Touches the Options dialog's Controls page swallows (controls.c):
+    /* Touches a Controls page swallows (controls.c: Options or pause):
      * dropped from their start to their release. */
     {
         static uint32_t blocked;   /* by Android index */
