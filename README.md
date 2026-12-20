@@ -46,7 +46,7 @@ TV yet.
 You'll need:
 
 - A Vita with HENkaku or Ensō, and [VitaShell](https://github.com/TheOfficialFloW/VitaShell).
-- About 120 MB free on `ux0:`.
+- About 180 MB free on `ux0:`.
 - The Android APK of Vector **1.2.0** (versionCode 5000101, armeabi-v7a). No
   other version will work, because the port patches fixed addresses in the
   game's code. This project doesn't link to APKs, so you'll have to supply it.
@@ -98,9 +98,10 @@ The script makes a folder called `vector` next to your APK. Copy that folder to
 `ux0:data/`, over USB or FTP with VitaShell. You should end up with
 `ux0:data/vector/Vector.s3e.raw` and the rest beside it.
 
-Then start the game from the LiveArea. The first launch is slower: the game
-writes a 32 MB cache to `ux0:data/vector/port_cache/`, and its shaders compile
-the first time they're used. Later launches reach the menu in about 16 seconds.
+Then start the game from the LiveArea. The first launch is slower, because the
+game unpacks what it needs into a cache in `ux0:data/vector/port_cache/` and
+compiles its shaders. Later launches reach the menu in about 16 seconds. The
+cache grows as you play new levels, to 70 MB at most.
 
 ## If it doesn't start
 
