@@ -36,9 +36,8 @@ scripts/getdump.sh
 scripts/ghidra/
 scripts/ghidra_game.sh
 scripts/harness.sh
+scripts/profile_report.py
 scripts/log.sh
-scripts/make_livearea.py
-scripts/make_livearea.sh
 scripts/parsedump.sh
 scripts/rea.sh
 scripts/setup.sh
