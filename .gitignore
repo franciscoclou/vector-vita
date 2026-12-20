@@ -60,3 +60,4 @@ compile_commands.json
 
 # --- saves pulled off the Vita ---
 saves/
+__pycache__/
